@@ -16,12 +16,12 @@ AstroSim is a flight simulator for the **Jetson ONE**, a single-seat electric ai
 
 ## How it fits together
 
-```
- Pilot controls ──▶ Flight computer ──(power for each of the 8 motors)──▶ Physics engine
-                                                                               │
-                         Display ◀──(position, speed, orientation)─────────────┤
-                            ▲                                                  │
-                            └──(flight data: mode, GPS, altitude, attitude)── Flight computer
+```mermaid
+flowchart LR
+Pilot["Pilot controls"] --> FC["Flight computer"]
+FC -- "power for each of the 8 motors" --> Physics["Physics engine"]
+Physics -- "position, speed, orientation" --> Display
+FC -- "flight data: mode, GPS, altitude, attitude" --> Display
 ```
 
 A small program called the orchestrator starts the physics engine and the flight computer, watches that they stay healthy, restarts them if they fail, and shows their status on a web page (the dashboard).
