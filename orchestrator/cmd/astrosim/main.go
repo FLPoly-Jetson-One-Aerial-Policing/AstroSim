@@ -1,6 +1,6 @@
 // astrosim: bring up the engine container and the viewer, supervise both, tear down cleanly.
 //
-//	astrosim up [--no-display] [--host-net] [--tick N] [--verbose] ...
+//	astrosim up [--no-display] [--xr] [--host-net] [--tick N] [--verbose] ...
 //	astrosim down
 //	astrosim status
 package main
@@ -69,9 +69,11 @@ func sessionPid() int {
 func parseOptions(name string, args []string) (options, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	var o options
+	var xr bool
 	fs.StringVar(&o.Root, "root", ".", "repository root (for the Containerfile and default viewer path)")
 	fs.StringVar(&o.Image, "image", "astrosim-engine:dev", "engine image")
 	fs.StringVar(&o.ViewerPath, "viewer", "", "viewer binary (default <root>/build/host/viewer)")
+	fs.BoolVar(&xr, "xr", false, "launch the OpenXR viewer (viewer_xr) instead of the flat viewer")
 	fs.IntVar(&o.Port, "port", 8765, "gateway UDP port on the host")
 	fs.IntVar(&o.TickHz, "tick", 0, "gateway state rate in Hz (0 = gateway default)")
 	fs.BoolVar(&o.HostNet, "host-net", false, "run the container with --network=host")
@@ -82,7 +84,11 @@ func parseOptions(name string, args []string) (options, error) {
 		return o, err
 	}
 	if o.ViewerPath == "" {
-		o.ViewerPath = filepath.Join(o.Root, "build", "host", "viewer")
+		bin := "viewer"
+		if xr {
+			bin = "viewer_xr"
+		}
+		o.ViewerPath = filepath.Join(o.Root, "build", "host", bin)
 	}
 	o.Containerfile = filepath.Join(o.Root, "container", "Containerfile")
 	return o, nil
