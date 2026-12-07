@@ -150,6 +150,86 @@ jobs:
       - run: go vet ./...
       - run: go test -count=1 ./...
 
+  # The Godot display bridge on Linux. The core C++ tests run under ASan and UBSan, then the
+  # GDExtension is built for Godot 4.5 (debug and release templates) and loaded by a real
+  # headless Godot, which runs the smoke test against the shared protocol test data. Runs on
+  # ubuntu-22.04 on purpose: its older glibc means the shipped .so loads on more distros.
+  # godot-cpp and GoogleTest are fetched by CMake, so only Ninja needs installing. Godot is
+  # pinned by URL and SHA-512 (from the release's SHA512-SUMS.txt) and verified before use.
+  display:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5-stable/Godot_v4.5-stable_linux.x86_64.zip
+      GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ninja-build
+      - name: Core tests (ASan and UBSan)
+        working-directory: display/gdextension
+        run: |
+          cmake --preset linux-test
+          cmake --build --preset linux-test
+          ctest --preset linux-test --output-on-failure
+      - name: Build and install the extension
+        working-directory: display/gdextension
+        run: |
+          for preset in linux-debug linux-release; do
+            cmake --preset "$preset"
+            cmake --build --preset "$preset"
+            cmake --install "build/$preset"
+          done
+      - name: Download Godot
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
+          echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
+      # The first import of a project with a GDExtension writes the cache and then crashes at
+      # exit (a known Godot 4.5 issue), so it runs twice and only the second run has to pass.
+      - name: Smoke test in headless Godot
+        env:
+          GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
+        run: |
+          "$GODOT" --headless --path display/godot --import || true
+          "$GODOT" --headless --path display/godot --import
+          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-addon-linux
+          path: display/godot/addons/astrosim
+          retention-days: 7
+          if-no-files-found: error
+
+  # The display bridge on Windows: the extension must build with MSVC and both templates must
+  # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
+  display-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: display/gdextension
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and install the extension
+        run: |
+          for preset in windows-debug windows-release; do
+            cmake --preset "$preset"
+            cmake --build --preset "$preset"
+            cmake --install "build/$preset" --config Release
+          done
+      # The whole addon directory, so the layout matches the Linux artifact and the two merge.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-addon-windows
+          path: display/godot/addons/astrosim
+          retention-days: 7
+          if-no-files-found: error
+
   # Builds each image. The C++ unit tests (under ASan and UBSan) run inside the Dockerfile's
   # build stage, so a failing test fails this job, exactly as it does locally. The built
   # image is saved for the smoke jobs. The check names are "images (engine)" and "images (fc)".
@@ -322,6 +402,42 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archives
+          path: dist
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+          if-no-files-found: error
+
+  # The Godot addon archive, once both platforms' display jobs have passed. The zip root holds
+  # addons/astrosim/, so users unzip it at the root of their Godot project.
+  display-package:
+    needs: [meta, display, display-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: display-addon-*
+          path: build/addon/addons/astrosim
+          merge-multiple: true
+      - name: Package
+        env:
+          LABEL: ${{ needs.meta.outputs.archive_label }}
+        run: |
+          addon=build/addon/addons/astrosim
+          for f in astrosim.gdextension \
+            bin/libastrosim.linux.template_debug.x86_64.so \
+            bin/libastrosim.linux.template_release.x86_64.so \
+            bin/astrosim.windows.template_debug.x86_64.dll \
+            bin/astrosim.windows.template_release.x86_64.dll; do
+            [ -f "$addon/$f" ] || { echo "missing from the addon: $f" >&2; exit 1; }
+          done
+          cp display/README.md "$addon/README.md"
+          mkdir -p dist
+          (cd build/addon && zip -r -X "$GITHUB_WORKSPACE/dist/astrosim-godot-addon-$LABEL.zip" addons)
+          unzip -l "dist/astrosim-godot-addon-$LABEL.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-addon
           path: dist
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
           if-no-files-found: error
