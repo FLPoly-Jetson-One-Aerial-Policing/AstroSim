@@ -18,6 +18,8 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/proto shared/proto)
 
 add_library(astrosim_display_core STATIC
   src/core/frames.cpp
+  src/core/engine_state.cpp
+  src/core/fc_state.cpp
   src/core/session.cpp)
 add_library(astrosim::display_core ALIAS astrosim_display_core)
 target_include_directories(astrosim_display_core PUBLIC src)
@@ -41,6 +43,8 @@ if(ASTROSIM_DISPLAY_BUILD_TESTS)
 
   add_executable(astrosim_display_tests
     tests/test_frames.cpp
+    tests/test_engine_state.cpp
+    tests/test_fc_state.cpp
     tests/test_session.cpp)
   target_link_libraries(astrosim_display_tests PRIVATE astrosim::display_core GTest::gtest_main)
   target_compile_definitions(astrosim_display_tests PRIVATE
