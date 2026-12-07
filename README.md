@@ -11,7 +11,7 @@ AstroSim is a flight simulator for the **Jetson ONE**, a single-seat electric ai
 | Physics engine | Works out where the aircraft goes, given how hard each motor is pushing | **Working** (with a placeholder aircraft model) |
 | Flight computer | Turns the pilot's controls into motor commands, as the real aircraft's onboard computer does | **Working, temporary inputs**: runs the open-source PX4 autopilot behind a generic flight computer interface, with two flight modes (GPS hold and no-GPS hold, both steered by tilt angle). The pilot's controls are a script and the sensors are computed from the engine's true state; both are stopgaps |
 | Startup dashboard | Starts and stops the simulation from a web page and shows whether each part is running | **Working** |
-| Display | Shows the aircraft and the world, on a screen or in a VR headset | Not started (likely Unity) |
+| Display | Shows the aircraft and the world, on a screen or in a VR headset | **In progress**: a Godot 4.5 add-on in `display/` that feeds the aircraft's position and flight data into a Godot project |
 | Aircraft model | The simulated Jetson ONE: size, weight, motor positions | Generated from an aircraft data file (best-guess values; to be replaced with manufacturer data) |
 
 ## How it fits together
@@ -111,6 +111,7 @@ docker exec fc astrosim-fc-probe --telemetry
 |-|-|
 | Run, configure or build the startup dashboard (orchestrator) | [orchestrator/README.md](orchestrator/README.md) |
 | Build, configure or run the engine | [gazebo-container/README.md](gazebo-container/README.md) |
+| Add the AstroSim bridge to a Godot display project | [display/README.md](display/README.md) |
 | Write a flight computer or display that talks to the engine | [shared/proto/PROTOCOL.md](shared/proto/PROTOCOL.md) |
 | Build, configure or run the flight computer | [fc-container/README.md](fc-container/README.md) |
 | Plug in a different flight computer | [shared/fc/FC_INTERFACE.md](shared/fc/FC_INTERFACE.md) |

@@ -1,6 +1,6 @@
 # AstroSim Flight Computer Telemetry Protocol v1
 
-Normative wire specification for the avionics stream published by the AstroSim flight computer (FC) to visual frontends (displays such as Unity). It is a **separate stream** from the engine protocol ([PROTOCOL.md](PROTOCOL.md)); the engine protocol is untouched. Displays subscribe to the engine (port 8765) for truth and visuals and to the FC (port 8766) for avionics. Reference implementation: `include/astrosim/proto/fc_telemetry.hpp`, `src/fc_telemetry.cpp`.
+Normative wire specification for the avionics stream published by the AstroSim flight computer (FC) to visual frontends (displays such as the Godot display in `display/`). It is a **separate stream** from the engine protocol ([PROTOCOL.md](PROTOCOL.md)); the engine protocol is untouched. Displays subscribe to the engine (port 8765) for truth and visuals and to the FC (port 8766) for avionics. Reference implementation: `include/astrosim/proto/fc_telemetry.hpp`, `src/fc_telemetry.cpp`.
 
 Key words MUST / SHOULD are used as in RFC 2119.
 
