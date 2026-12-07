@@ -17,7 +17,8 @@ set(ASTROSIM_PROTO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/proto shared/proto)
 
 add_library(astrosim_display_core STATIC
-  src/core/frames.cpp)
+  src/core/frames.cpp
+  src/core/session.cpp)
 add_library(astrosim::display_core ALIAS astrosim_display_core)
 target_include_directories(astrosim_display_core PUBLIC src)
 target_link_libraries(astrosim_display_core PUBLIC astrosim::proto)
@@ -39,7 +40,8 @@ if(ASTROSIM_DISPLAY_BUILD_TESTS)
   include(GoogleTest)
 
   add_executable(astrosim_display_tests
-    tests/test_frames.cpp)
+    tests/test_frames.cpp
+    tests/test_session.cpp)
   target_link_libraries(astrosim_display_tests PRIVATE astrosim::display_core GTest::gtest_main)
   target_compile_definitions(astrosim_display_tests PRIVATE
     GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../shared/proto/testdata")
