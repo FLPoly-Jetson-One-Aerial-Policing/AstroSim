@@ -1,0 +1,93 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "inherits": "base",
+      "generator": "Ninja",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-test",
+      "displayName": "Linux core tests (sanitizers)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "ASTROSIM_DISPLAY_BUILD_EXTENSION": "OFF",
+        "ASTROSIM_DISPLAY_BUILD_TESTS": "ON",
+        "ASTROSIM_SANITIZE": "ON"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Linux extension (template_debug)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ASTROSIM_DISPLAY_BUILD_EXTENSION": "ON",
+        "ASTROSIM_DISPLAY_BUILD_TESTS": "OFF",
+        "GODOTCPP_TARGET": "template_debug"
+      }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux extension (template_release)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ASTROSIM_DISPLAY_BUILD_EXTENSION": "ON",
+        "ASTROSIM_DISPLAY_BUILD_TESTS": "OFF",
+        "GODOTCPP_TARGET": "template_release"
+      }
+    },
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "inherits": "base",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "windows-debug",
+      "displayName": "Windows extension (template_debug)",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "ASTROSIM_DISPLAY_BUILD_EXTENSION": "ON",
+        "ASTROSIM_DISPLAY_BUILD_TESTS": "OFF",
+        "GODOTCPP_TARGET": "template_debug"
+      }
+    },
+    {
+      "name": "windows-release",
+      "displayName": "Windows extension (template_release)",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "ASTROSIM_DISPLAY_BUILD_EXTENSION": "ON",
+        "ASTROSIM_DISPLAY_BUILD_TESTS": "OFF",
+        "GODOTCPP_TARGET": "template_release"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux-test", "configurePreset": "linux-test" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Release" },
+    { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-test",
+      "configurePreset": "linux-test",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

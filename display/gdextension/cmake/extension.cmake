@@ -1,0 +1,55 @@
+# Builds the Godot GDExtension (astrosim_gd). Included from ../CMakeLists.txt when ASTROSIM_DISPLAY_BUILD_EXTENSION=ON.
+#
+# godot-cpp builds ONE flavour per configure, chosen by GODOTCPP_TARGET (template_debug | template_release), not by
+# the build configuration. So even with Visual Studio, configure once per flavour (see CMakePresets.json).
+
+set(GODOTCPP_TARGET "template_debug" CACHE STRING "godot-cpp target: template_debug or template_release")
+if(NOT GODOTCPP_TARGET MATCHES "^template_(debug|release)$")
+  message(FATAL_ERROR "GODOTCPP_TARGET must be template_debug or template_release (got '${GODOTCPP_TARGET}')")
+endif()
+
+# The core uses std::variant, std::vector and friends, so exceptions stay on (godot-cpp turns them off by default and
+# propagates -fno-exceptions to dependants). Mark godot-cpp headers SYSTEM so our -Werror does not trip on them.
+set(GODOTCPP_DISABLE_EXCEPTIONS OFF CACHE BOOL "" FORCE)
+set(GODOTCPP_SYSTEM_HEADERS ON CACHE BOOL "" FORCE)
+set(GODOTCPP_PRECISION "single" CACHE STRING "" FORCE)
+
+include(FetchContent)
+FetchContent_Declare(godot-cpp
+  GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
+  GIT_TAG godot-4.5-stable
+  GIT_SHALLOW ON)
+FetchContent_MakeAvailable(godot-cpp)
+
+add_library(astrosim_gd SHARED
+  src/bindings/register_types.cpp
+  src/bindings/astrosim_state.cpp
+  src/bindings/astrosim_fc_telemetry.cpp
+  src/bindings/astrosim_engine_link.cpp
+  src/bindings/astrosim_fc_link.cpp
+  src/bindings/astrosim_aircraft.cpp)
+target_include_directories(astrosim_gd PRIVATE src)
+target_link_libraries(astrosim_gd PRIVATE astrosim::display_core godot-cpp)
+astrosim_proto_configure(astrosim_gd)
+
+# godot-cpp names its own library with the platform/target/arch suffix; reuse it for ours.
+get_target_property(_gd_suffix godot-cpp GODOTCPP_SUFFIX)
+if(WIN32)
+  set(_gd_prefix "")
+else()
+  set(_gd_prefix "lib")
+endif()
+set_target_properties(astrosim_gd PROPERTIES
+  PREFIX "${_gd_prefix}"
+  OUTPUT_NAME "astrosim${_gd_suffix}")
+
+# Normalize install() destinations (CMake 3.31+) and silence the policy warning.
+if(POLICY CMP0177)
+  cmake_policy(SET CMP0177 NEW)
+endif()
+set(ASTROSIM_ADDON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../godot/addons/astrosim/bin"
+  CACHE PATH "Where `cmake --install` puts the extension library")
+# No ARCHIVE destination: the Windows import library (.lib/.exp) and the PDB do not belong in the addon.
+install(TARGETS astrosim_gd
+  RUNTIME DESTINATION "${ASTROSIM_ADDON_DIR}"
+  LIBRARY DESTINATION "${ASTROSIM_ADDON_DIR}")

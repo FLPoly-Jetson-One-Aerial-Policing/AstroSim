@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(ASTROSIM_DISPLAY_BUILD_EXTENSION "Build the Godot GDExtension (needs godot-cpp)" ON)
 option(ASTROSIM_DISPLAY_BUILD_TESTS "Build the display core tests" ON)
 option(ASTROSIM_SANITIZE "Build with AddressSanitizer and UBSan (GCC/Clang)" OFF)
 
@@ -53,3 +54,6 @@ if(ASTROSIM_DISPLAY_BUILD_TESTS)
   gtest_discover_tests(astrosim_display_tests)
 endif()
 
+if(ASTROSIM_DISPLAY_BUILD_EXTENSION)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/extension.cmake)
+endif()
