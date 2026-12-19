@@ -57,7 +57,8 @@ RESERVED_GODOT_CLASSES = frozenset(
         "AstroSimSettings",
     }
 )
-# Signals AstroSimStateLink declares by hand; a section's generated ``<section>_changed`` may not equal one.
+# Signals AstroSimStateLink declares by hand; a section's generated ``<section>_changed`` may not
+# equal one.
 RESERVED_GODOT_SIGNALS = frozenset({"connection_changed", "state_reloaded", "request_finished"})
 # Properties every Godot Resource has; a section or field with one of these names would clash.
 RESERVED_GODOT_PROPERTIES = frozenset(

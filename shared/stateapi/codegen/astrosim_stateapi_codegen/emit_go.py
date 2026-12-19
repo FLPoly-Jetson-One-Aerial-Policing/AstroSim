@@ -148,6 +148,26 @@ def _types(schema: Schema) -> list[str]:
     return out
 
 
+def _validate_string(section: Section, field: Field) -> list[str]:
+    ref, key = f"s.{go_pascal(field.name)}", camel(field.name)
+    out: list[str] = []
+    pattern: list[str] = []
+    if field.pattern is not None:
+        message = go_string(f"{key}: does not match the pattern {field.pattern}")
+        pattern = [f"if !{_pattern_var(section, field)}.MatchString({ref}) {{"]
+        pattern += [f"\terrs = append(errs, {message})", "}"]
+    if field.max_len is not None:
+        message = go_string(f"{key}: longer than {field.max_len} bytes")
+        out += [f"if len({ref}) > {field.max_len} {{", f"\terrs = append(errs, {message})"]
+        # A too-long value is not matched, like the C++ validation.
+        if pattern:
+            out += ["} else " + pattern[0], *pattern[1:]]
+        else:
+            out.append("}")
+        return out
+    return pattern
+
+
 def _validate_field(section: Section, field: Field) -> list[str]:
     ref, key = f"s.{go_pascal(field.name)}", camel(field.name)
     if field.type in ("int", "float"):
@@ -171,22 +191,7 @@ def _validate_field(section: Section, field: Field) -> list[str]:
             return [*finite, "} else {", *["\t" + line for line in checks], "}"]
         return checks
     if field.type == "string":
-        out: list[str] = []
-        pattern: list[str] = []
-        if field.pattern is not None:
-            message = go_string(f"{key}: does not match the pattern {field.pattern}")
-            pattern = [f"if !{_pattern_var(section, field)}.MatchString({ref}) {{"]
-            pattern += [f"\terrs = append(errs, {message})", "}"]
-        if field.max_len is not None:
-            message = go_string(f"{key}: longer than {field.max_len} bytes")
-            out += [f"if len({ref}) > {field.max_len} {{", f"\terrs = append(errs, {message})"]
-            # A too-long value is not matched, like the C++ validation.
-            if pattern:
-                out += ["} else " + pattern[0], *pattern[1:]]
-            else:
-                out.append("}")
-            return out
-        return pattern
+        return _validate_string(section, field)
     if field.type == "enum":
         name = _enum_type(section, field)
         members = ", ".join(f"{name}{go_pascal(v)}" for v in field.values)
@@ -289,7 +294,9 @@ def _defaults(schema: Schema) -> list[str]:
     out: list[str] = []
     for section in schema.sections:
         name = _settings_type(section)
-        rows = [(f"{go_pascal(f.name)}:", f"{_default_literal(section, f)},") for f in section.fields]
+        rows = [
+            (f"{go_pascal(f.name)}:", f"{_default_literal(section, f)},") for f in section.fields
+        ]
         out += [f"func default{name}() {name} {{", f"\treturn {name}{{"]
         out.extend("\t" + line for line in _columns(rows))
         out += ["\t}", "}\n"]
@@ -425,7 +432,8 @@ def _handlers(schema: Schema) -> list[str]:
 
 
 _HELPERS = """\
-// ErrUnknownKind is wrapped by the error DecodeChange and DecodeChangeLenient return for an unregistered kind.
+// ErrUnknownKind is wrapped by the error DecodeChange and DecodeChangeLenient return for an
+// unregistered kind.
 var ErrUnknownKind = errors.New("unknown kind")
 
 func formatFloat(v float64) string {

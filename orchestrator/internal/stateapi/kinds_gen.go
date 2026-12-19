@@ -132,7 +132,8 @@ func (s WeatherSettings) Validate() error {
 	return joinErrors(errs)
 }
 
-// ErrUnknownKind is wrapped by the error DecodeChange and DecodeChangeLenient return for an unregistered kind.
+// ErrUnknownKind is wrapped by the error DecodeChange and DecodeChangeLenient return for an
+// unregistered kind.
 var ErrUnknownKind = errors.New("unknown kind")
 
 func formatFloat(v float64) string {

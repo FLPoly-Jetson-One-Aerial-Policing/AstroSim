@@ -106,9 +106,10 @@ def _header(schema: Schema) -> str:
         f'inline constexpr std::string_view kSchemaHash = "{schema.schema_hash}";\n',
     ]
     out += [
-        "/// How strictly `*_from_json` decodes a payload. `Strict` rejects unknown and missing keys; `Lenient`",
-        "/// ignores unknown keys and takes the schema default for a missing field (a peer on another minor version).",
-        "/// Known fields are type-checked and validated in both modes.",
+        "/// How strictly `*_from_json` decodes a payload. `Strict` rejects unknown and",
+        "/// missing keys. `Lenient` ignores unknown keys and takes the schema default for a",
+        "/// missing field, for a peer on another minor version. Known fields are type-checked",
+        "/// and validated in both modes.",
         "enum class Decode { Strict, Lenient };\n",
     ]
     for section, field in _enum_fields(schema):
@@ -435,7 +436,9 @@ def _change_functions(schema: Schema) -> list[str]:
             out.append(f"    return Change{{{name}{{std::move(parsed.value())}}}};")
         else:
             message = cpp_string(f"{k.name} takes an empty object")
-            out += ["    if (mode == Decode::Strict && (!payload.is_object() || !payload.empty())) {"]
+            out += [
+                "    if (mode == Decode::Strict && (!payload.is_object() || !payload.empty())) {"
+            ]
             out += [f"      return Error{{ErrorCode::InvalidPayload, {message}}};"]
             out += ["    }", f"    return Change{{{name}{{}}}};"]
         out.append("  }")
