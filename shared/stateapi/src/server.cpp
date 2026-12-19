@@ -268,6 +268,10 @@ bool Server::listen(const std::string& host, int port) {
   return impl_->svr.listen(host, port);
 }
 
+bool Server::bind_to_port(const std::string& host, int port) {
+  return impl_->svr.bind_to_port(host, port);
+}
+
 int Server::bind_to_any_port(const std::string& host) {
   return impl_->svr.bind_to_any_port(host);
 }

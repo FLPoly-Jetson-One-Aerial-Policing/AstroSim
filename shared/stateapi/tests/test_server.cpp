@@ -210,7 +210,7 @@ TEST_F(ServerTest, ASecondServerCannotBindTheSamePort) {
   start();
   Store other_store{"other-epoch"};
   Server other(other_store, ServerOptions{});
-  EXPECT_FALSE(other.listen("127.0.0.1", port_));
+  EXPECT_FALSE(other.bind_to_port("127.0.0.1", port_));
 }
 
 TEST_F(ServerTest, UnknownRouteIs404Json) {

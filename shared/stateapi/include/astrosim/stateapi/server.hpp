@@ -46,6 +46,12 @@ class Server {
   /// @return False when binding fails.
   bool listen(const std::string& host, int port);
 
+  /// @brief Bind to a given port without serving yet (for tests).
+  /// @param host Address to listen on.
+  /// @param port TCP port.
+  /// @return False when the port cannot be bound, for example because another process holds it.
+  bool bind_to_port(const std::string& host, int port);
+
   /// @brief Bind to a free port without serving yet (for tests).
   /// @param host Address to listen on.
   /// @return The port, or -1 on failure.
