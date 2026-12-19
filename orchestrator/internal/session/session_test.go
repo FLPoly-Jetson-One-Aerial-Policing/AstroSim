@@ -3,8 +3,10 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -323,6 +325,26 @@ func TestPortBusy(t *testing.T) {
 		t.Fatalf("reason = %+v", s.Reason)
 	}
 	pc.Close()
+	r.waitPhase(supervisor.PhaseStopped)
+}
+
+func TestPortBusyTCP(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot bind a TCP port: %v", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	r := newRig(t, testDefs(component.PortSpec{Name: "p", Proto: "tcp", Port: port}))
+	r.installImages()
+	s := r.waitPhase(supervisor.PhaseUnavailable)
+	if s.Reason.Code != supervisor.ProblemPortBusy {
+		t.Fatalf("reason = %+v", s.Reason)
+	}
+	if want := fmt.Sprintf("%d/tcp", port); !strings.Contains(s.Reason.Detail, want) {
+		t.Errorf("detail = %q, want it to name %s", s.Reason.Detail, want)
+	}
+	ln.Close()
 	r.waitPhase(supervisor.PhaseStopped)
 }
 

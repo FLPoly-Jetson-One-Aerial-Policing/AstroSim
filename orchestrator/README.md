@@ -301,7 +301,7 @@ happen with rootless Podman. Caveats:
 
 - The ports of everything in the containers become host ports. Besides 8765, 8766 and 8767 this includes PX4's 4560 (TCP,
   simulator link), 14540 and 14580 (MAVLink) and others. Anything else on the host using those ports clashes, and the
-  startup check only looks at the UDP ports 8765 and 8766.
+  startup check only looks at the published ports 8765, 8766 (UDP) and 8767 (TCP).
 - Gazebo's transport would otherwise find other Gazebo programs on the machine. In host mode the engine is given
   `GZ_PARTITION=astrosim` and `GZ_IP=127.0.0.1` to keep it to itself. See
   [Known limitations](#known-limitations--unverified).
@@ -336,7 +336,8 @@ backoff (250 ms doubling to 5 s); the first loss after a working connection is l
 attempt at `debug`. A stream with no event or ping for 45 s is treated as dead, and an event over 1 MiB drops the
 connection. A server with a different protocol major is logged once as a warning and ignored. Every change is logged at
 `debug` and handed to the typed handlers of `internal/stateapi`, which are not set yet; they are where reactions to
-state changes will plug in.
+state changes will plug in. A snapshot with a different epoch from the previous one (the state API restarted) is
+treated as a reload, logged at `info`.
 
 ## Single instance and lock file
 

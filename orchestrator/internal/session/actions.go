@@ -138,17 +138,24 @@ func (s *Session) preflight(ctx context.Context) supervisor.PreflightReport {
 	}
 	for _, id := range s.ids {
 		for _, p := range s.defs[id].Ports {
-			if p.Proto != "udp" {
-				continue
-			}
 			addr := net.JoinHostPort(s.opts.StackContext.PublishAddr, strconv.Itoa(p.Port))
 			// Briefly bind the port to learn whether something else holds it.
-			pc, err := net.ListenPacket("udp", addr)
-			if err != nil {
-				rep.BusyPorts = append(rep.BusyPorts, fmt.Sprintf("%d/udp", p.Port))
-				continue
+			switch p.Proto {
+			case "udp":
+				pc, err := net.ListenPacket("udp", addr)
+				if err != nil {
+					rep.BusyPorts = append(rep.BusyPorts, fmt.Sprintf("%d/udp", p.Port))
+					continue
+				}
+				_ = pc.Close()
+			case "tcp":
+				ln, err := net.Listen("tcp", addr)
+				if err != nil {
+					rep.BusyPorts = append(rep.BusyPorts, fmt.Sprintf("%d/tcp", p.Port))
+					continue
+				}
+				_ = ln.Close()
 			}
-			_ = pc.Close()
 		}
 	}
 	if len(rep.BusyPorts) > 0 {
