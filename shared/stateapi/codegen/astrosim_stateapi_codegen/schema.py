@@ -57,6 +57,12 @@ RESERVED_GODOT_CLASSES = frozenset(
         "AstroSimSettings",
     }
 )
+# Signals AstroSimStateLink declares by hand; a section's generated ``<section>_changed`` may not equal one.
+RESERVED_GODOT_SIGNALS = frozenset({"connection_changed", "state_reloaded", "request_finished"})
+# Properties every Godot Resource has; a section or field with one of these names would clash.
+RESERVED_GODOT_PROPERTIES = frozenset(
+    {"script", "resource_name", "resource_path", "resource_local_to_scene"}
+)
 _FIELD_KEYS = frozenset(
     {
         "name",
@@ -327,6 +333,8 @@ def _parse_field(raw: object, path: str) -> Field:
     name = _text(table, "name", path)
     if not _NAME.match(name):
         raise _fail(_join(path, "name"), "must be lower snake_case")
+    if name in RESERVED_GODOT_PROPERTIES:
+        raise _fail(_join(path, "name"), f"field name {name!r} is a Godot Resource property")
     ftype = table.get("type")
     if not isinstance(ftype, str) or ftype not in _FIELD_TYPES:
         raise _fail(_join(path, "type"), f"must be one of {list(_FIELD_TYPES)}")
@@ -371,6 +379,10 @@ def _claim(seen: dict[str, str], idents: tuple[str, ...], name: str, path: str) 
 def _parse_section(name: str, raw: object, path: str) -> Section:
     if not _NAME.match(name):
         raise _fail(path, "section name must be lower snake_case")
+    if name in RESERVED_GODOT_PROPERTIES:
+        raise _fail(path, f"section name {name!r} is a Godot Resource property")
+    if f"{name}_changed" in RESERVED_GODOT_SIGNALS:
+        raise _fail(path, f"section name {name!r} would generate the hand-written signal")
     table = _table(raw, path)
     _check_keys(table, _SECTION_KEYS, path)
     description = _text(table, "description", path)

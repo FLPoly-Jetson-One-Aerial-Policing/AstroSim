@@ -519,3 +519,42 @@ def test_rejects_a_godot_class_used_twice(valid_toml: str, load_text: Loader) ->
 def test_loads_the_godot_class(valid_toml: str, load_text: Loader) -> None:
     schema = load_text(valid_toml)
     assert [s.godot_class for s in schema.sections] == ["AstroSimMapSettings", "AstroSimWeather"]
+
+
+def _rename_map_section(text: str, name: str) -> str:
+    return text.replace("sections.map", f"sections.{name}").replace(
+        'replaces = "map"', f'replaces = "{name}"'
+    )
+
+
+def test_rejects_a_section_whose_signal_is_hand_written(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections\.connection.*hand-written signal"):
+        load_text(_rename_map_section(valid_toml, "connection"))
+
+
+@pytest.mark.parametrize(
+    "name", ["script", "resource_name", "resource_path", "resource_local_to_scene"]
+)
+def test_rejects_a_section_named_like_a_resource_property(
+    valid_toml: str, load_text: Loader, name: str
+) -> None:
+    with pytest.raises(SchemaError, match=rf"sections\.{name}.*Godot Resource property"):
+        load_text(_rename_map_section(valid_toml, name))
+
+
+@pytest.mark.parametrize(
+    "name", ["script", "resource_name", "resource_path", "resource_local_to_scene"]
+)
+def test_rejects_a_field_named_like_a_resource_property(
+    valid_toml: str, load_text: Loader, name: str
+) -> None:
+    text = mutate(valid_toml, 'name = "id"', f'name = "{name}"')
+    with pytest.raises(SchemaError, match=r"sections\.map\.fields\[0\]\.name.*Resource property"):
+        load_text(text)
+
+
+def test_the_other_signal_names_cannot_collide_with_a_section_signal(
+    valid_toml: str, load_text: Loader
+) -> None:
+    # state_reloaded and request_finished do not end in _changed, so no section can derive them.
+    assert "state" in [s.name for s in load_text(_rename_map_section(valid_toml, "state")).sections]
