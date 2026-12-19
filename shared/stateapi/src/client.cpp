@@ -104,7 +104,8 @@ Result<Snapshot> Client::get_state() {
   if (!snapshot.ok()) {
     return Error{ErrorCode::Unavailable, "bad state reply: " + snapshot.error().detail};
   }
-  if (check_protocol(snapshot.value().protocol, snapshot.value().schema_hash) == Compatibility::IncompatibleMajor) {
+  const auto compatibility = check_protocol(snapshot.value().protocol, snapshot.value().schema_hash);
+  if (compatibility == Compatibility::IncompatibleMajor || compatibility == Compatibility::Malformed) {
     return Error{ErrorCode::Incompatible, "server protocol " + snapshot.value().protocol + " is not compatible"};
   }
   return std::move(snapshot.value());
@@ -264,13 +265,13 @@ struct Subscriber::Impl {
         }
         return false;
       }
+      case Compatibility::Malformed:  // a protocol that cannot be read cannot be trusted either
       case Compatibility::IncompatibleMajor: {
         std::string message = "state API protocol " + protocol + " is not compatible with " + std::string(kProtocol);
         set_error(message);
         push(VersionProblem{std::move(message)});
         return true;
       }
-      case Compatibility::Malformed: return false;
     }
     return false;
   }

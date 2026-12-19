@@ -653,3 +653,22 @@ TEST(Wire, StrictDecodingStillRejectsUnknownAndMissingKeys) {
   EXPECT_TRUE(change_from_json("state.reload", json{{"extra", 1}}, Decode::Lenient).ok());
   EXPECT_FALSE(decode_request(R"({"kind":"weather.set","payload":{"windSpeedMps":1},"source":"t"})").ok());
 }
+
+TEST(Subscriber, AMalformedProtocolIsIncompatibleToo) {
+  StubServer stub("+1.0");
+  Subscriber subscriber("127.0.0.1", stub.port(), fast_options());
+  subscriber.start();
+  const auto events = collect(subscriber, 1);
+  ASSERT_EQ(events.size(), 1U);
+  EXPECT_TRUE(std::holds_alternative<VersionProblem>(events[0]));
+  subscriber.stop();
+}
+
+TEST(Client, GetStateRejectsAMalformedProtocol) {
+  json body = snapshot_body("-0.x");
+  FrameServer server("", body);
+  Client client("127.0.0.1", server.port());
+  const auto state = client.get_state();
+  ASSERT_FALSE(state.ok());
+  EXPECT_EQ(state.error().code, ErrorCode::Incompatible);
+}
