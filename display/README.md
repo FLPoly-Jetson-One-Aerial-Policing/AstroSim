@@ -218,7 +218,7 @@ Follows the simulator's settings through the state API and sends changes to it.
 | Signal | Meaning |
 |-|-|
 | `connection_changed(connected: bool)` | The link to the state API came up (the current settings are already available) or went down |
-| `state_reloaded(settings: AstroSimSettings)` | Everything may have changed: a reload was requested, or the state API restarted |
+| `state_reloaded(settings: AstroSimSettings)` | Re-read everything. Emitted after a reload event, after the state API restarted (new epoch), and when the link reconnects and finds changed settings (changes made while it was disconnected). Not emitted for the first snapshot or when nothing changed |
 | `request_finished(id: int, accepted: bool, error: String)` | A request was answered. `error` is empty when accepted |
 | `<section>_changed(<section>, revision: int, source: String)` | One section was replaced, by you or by another program. Generated, see below |
 

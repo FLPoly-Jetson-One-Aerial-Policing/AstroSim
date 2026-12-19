@@ -192,14 +192,23 @@ void AstroSimStateLink::apply_event(const stateapi::SubscriberEvent& event) {
   } else if (const auto* problem = std::get_if<stateapi::VersionProblem>(&event)) {
     set_error(problem->message);
     UtilityFunctions::push_warning("AstroSimStateLink: ", to_godot(problem->message));
-    connected_ = false;
     awaiting_snapshot_ = false;
-    emit_signal("connection_changed", false);
+    if (connected_) {
+      connected_ = false;
+      emit_signal("connection_changed", false);
+    }
   } else if (const auto* first = std::get_if<stateapi::SnapshotEvent>(&event)) {
+    // After the first snapshot, a snapshot that differs from the cache means changes were missed (a reconnect to the
+    // same run, or an overflow): tell listeners to re-read everything.
+    const bool resync =
+        have_snapshot_ && (first->snapshot.revision != revision_ || first->snapshot.settings != core_settings_);
     replace_settings(first->snapshot);
+    have_snapshot_ = true;
     finish_connecting();
+    if (resync) emit_signal("state_reloaded", settings_);
   } else if (const auto* restarted = std::get_if<stateapi::EpochChanged>(&event)) {
     replace_settings(restarted->snapshot);
+    have_snapshot_ = true;
     finish_connecting();
     emit_signal("state_reloaded", settings_);
   } else if (const auto* change = std::get_if<stateapi::ChangeEvent>(&event)) {

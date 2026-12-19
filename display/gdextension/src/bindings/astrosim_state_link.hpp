@@ -103,6 +103,7 @@ class AstroSimStateLink : public godot::Node {
   bool running_ = false;
   bool connected_ = false;
   bool awaiting_snapshot_ = false;
+  bool have_snapshot_ = false;  ///< A snapshot has been cached; later differing ones are resyncs.
   std::uint64_t revision_ = 0;
   stateapi::Settings core_settings_;
   godot::Ref<AstroSimSettings> settings_;

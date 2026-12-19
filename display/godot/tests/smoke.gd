@@ -280,6 +280,37 @@ func _check_state_live() -> bool:
 	if not _check(await _wait_for(func(): return finished.size() == 3, 5000) and finished[2] == [reload_id, true, ""], "reload request_finished: %s" % [finished]):
 		return false
 
+	# A reconnect to changed settings is a resync: state_reloaded. A reconnect to unchanged ones is silent.
+	link.stop()
+	var other := AstroSimStateLink.new()
+	other.host = parts[0]
+	other.port = int(parts[1])
+	other.autostart = false
+	var other_finished: Array = []
+	other.request_finished.connect(func(id, accepted, error): other_finished.append(accepted))
+	root.add_child(other)
+	other.start()
+	if not _check(await _wait_for(func(): return other.is_connected_to_state(), 5000), "second link did not connect"):
+		return false
+	var resynced := AstroSimMapSettings.new()
+	resynced.id = "resynced"
+	if not _check(other.request_map_set(resynced) == 1 and await _wait_for(func(): return other_finished == [true], 5000), "second link request failed"):
+		return false
+	other.queue_free()
+	link.start()
+	if not _check(await _wait_for(func(): return reloads.size() == 2, 5000), "no state_reloaded after reconnecting to changed settings"):
+		return false
+	if not _check(reloads[1].map.id == "resynced" and link.get_settings().map.id == "resynced", "resynced settings"):
+		return false
+	link.stop()
+	link.start()
+	if not _check(await _wait_for(func(): return link.is_connected_to_state(), 5000), "no reconnect"):
+		return false
+	for i in 30:
+		await process_frame
+	if not _check(reloads.size() == 2, "unchanged reconnect emitted state_reloaded"):
+		return false
+
 	link.queue_free()
 	return await _check_state_restart(parts[0], int(parts[1]) + 1)
 
