@@ -806,3 +806,25 @@ func TestSubscriberOnSettingsUnchangedReconnectIsQuiet(t *testing.T) {
 		t.Errorf("OnSettings calls = %d, want 1 (the first snapshot only)", len(calls))
 	}
 }
+
+func TestSubscriberDefaultClientIgnoresProxyEnvironment(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("the subscriber went through the proxy") }))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("http_proxy", proxy.URL)
+	srv, _ := compatServer(t, compact(t, "snapshot.json"))
+	log, _ := newLogger()
+	sl := &settingsLog{}
+	stop := start(t, fastSubscriber(srv.URL, log, newReceived(), sl))
+	sl.waitFor(t, 1)
+	_ = stop()
+
+	// The proxy environment is read once per process, so also check the default client directly.
+	tr, ok := directClient().Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("default client transport = %#v, want an http.Transport without a proxy", directClient().Transport)
+	}
+	if directClient().Timeout != 0 {
+		t.Error("the stream client must have no overall timeout")
+	}
+}

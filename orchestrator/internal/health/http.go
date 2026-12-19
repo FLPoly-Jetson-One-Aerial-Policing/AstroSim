@@ -32,7 +32,7 @@ type HTTPGet struct {
 	// Classify decodes one response. It returns ok=false for a response it
 	// cannot make sense of, which is dropped without any report.
 	Classify func(status int, body []byte) (obs Observation, ok bool)
-	// Client is the HTTP client; nil means a plain client.
+	// Client is the HTTP client; nil means a client that ignores HTTP_PROXY.
 	Client *http.Client
 }
 
@@ -51,7 +51,7 @@ func (p *HTTPGet) Run(ctx context.Context, report func(Observation)) error {
 	}
 	client := p.Client
 	if client == nil {
-		client = &http.Client{}
+		client = directClient()
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -85,4 +85,12 @@ func (p *HTTPGet) poll(ctx context.Context, client *http.Client, timeout time.Du
 		return Observation{}, false
 	}
 	return p.Classify(resp.StatusCode, body)
+}
+
+// directClient returns a client that never uses a proxy: the probe talks to a local container, and a proxy set in
+// the environment must not capture it.
+func directClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &http.Client{Transport: transport}
 }

@@ -50,7 +50,7 @@ type Subscriber struct {
 	// Logger receives the subscriber's log lines; nil means slog.Default().
 	Logger *slog.Logger
 	// Client is the HTTP client. It must not have an overall Timeout, which
-	// would cut the long-lived stream; nil means a plain client.
+	// would cut the long-lived stream; nil means a client that ignores HTTP_PROXY.
 	Client *http.Client
 	// BackoffMin and BackoffMax bound the wait between reconnects; zero means
 	// DefaultBackoffMin and DefaultBackoffMax.
@@ -151,7 +151,7 @@ func (s *subscription) once(ctx context.Context) (gotSnapshot bool, err error) {
 	req.Header.Set("Accept", "text/event-stream")
 	client := s.Client
 	if client == nil {
-		client = &http.Client{}
+		client = directClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -426,4 +426,12 @@ func (p *sseParser) endLine() (sseMessage, bool, error) {
 		}
 	}
 	return sseMessage{}, false, nil
+}
+
+// directClient returns a client that never uses a proxy: the state API is a local container, and a proxy set in
+// the environment must not capture the stream. It has no overall timeout.
+func directClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &http.Client{Transport: transport}
 }

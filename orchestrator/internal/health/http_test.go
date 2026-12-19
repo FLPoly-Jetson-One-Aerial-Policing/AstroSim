@@ -128,3 +128,26 @@ func TestHTTPGetHangingServerTimesOut(t *testing.T) {
 		t.Fatal("Run did not return")
 	}
 }
+
+func TestHTTPGetIgnoresProxyEnvironment(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("the probe went through the proxy") }))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("http_proxy", proxy.URL)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) }))
+	defer srv.Close()
+	c := newCollector()
+	cancel, done := runHTTP(t, &HTTPGet{URL: srv.URL, Interval: 10 * time.Millisecond, Classify: httpClassify}, c)
+	if o := c.wait(t); !o.Healthy {
+		t.Errorf("observation = %+v, want healthy", o)
+	}
+	cancel()
+	<-done
+
+	// The proxy environment is read once per process, so also check the default client directly: a remote host
+	// must not be routed through a proxy either.
+	tr, ok := directClient().Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("default client transport = %#v, want an http.Transport without a proxy", directClient().Transport)
+	}
+}
