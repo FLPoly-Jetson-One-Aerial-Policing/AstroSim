@@ -43,13 +43,13 @@ TEST(Config, Overrides) {
   EXPECT_EQ(result.value().level, astrosim::log::Level::Debug);
 }
 
-TEST(Config, PortZeroAndMaxAreAccepted) {
-  ASSERT_TRUE(load({{"ASTROSIM_STATEAPI_PORT", "0"}}).ok());
+TEST(Config, PortOneAndMaxAreAccepted) {
+  ASSERT_TRUE(load({{"ASTROSIM_STATEAPI_PORT", "1"}}).ok());
   EXPECT_EQ(load({{"ASTROSIM_STATEAPI_PORT", "65535"}}).value().port, 65535);
 }
 
 TEST(Config, BadPortIsAnError) {
-  for (const char* bad : {"70000", "abc", "-1", "80x", " 80", "65536", "99999999999999999999"}) {
+  for (const char* bad : {"0", "70000", "abc", "-1", "80x", " 80", "65536", "99999999999999999999"}) {
     auto result = load({{"ASTROSIM_STATEAPI_PORT", bad}});
     ASSERT_FALSE(result.ok()) << bad;
     EXPECT_NE(result.error().detail.find("ASTROSIM_STATEAPI_PORT"), std::string::npos) << bad;

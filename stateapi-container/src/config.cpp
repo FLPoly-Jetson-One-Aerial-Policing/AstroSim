@@ -27,9 +27,9 @@ astrosim::stateapi::Result<Config> config_from_env(const std::function<const cha
     const std::string_view text = port;
     int parsed = 0;
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed);
-    if (ec != std::errc{} || end != text.data() + text.size() || parsed < 0 || parsed > 65535) {
+    if (ec != std::errc{} || end != text.data() + text.size() || parsed < 1 || parsed > 65535) {
       return Error{ErrorCode::BadRequest,
-                   std::string("ASTROSIM_STATEAPI_PORT must be an integer from 0 to 65535, got '") + port + "'"};
+                   std::string("ASTROSIM_STATEAPI_PORT must be an integer from 1 to 65535, got '") + port + "'"};
     }
     config.port = parsed;
   }

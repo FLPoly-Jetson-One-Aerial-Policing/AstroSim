@@ -14,7 +14,7 @@ namespace astrosim::stateapi_container {
 /// @brief Where to listen and how much to log.
 struct Config {
   std::string bind = "0.0.0.0";                             ///< `ASTROSIM_STATEAPI_BIND`.
-  int port = 8767;                                          ///< `ASTROSIM_STATEAPI_PORT`, 0..65535.
+  int port = 8767;                                          ///< `ASTROSIM_STATEAPI_PORT`, 1..65535.
   astrosim::log::Level level = astrosim::log::Level::Info;  ///< `ASTROSIM_LOG_LEVEL`.
 };
 
