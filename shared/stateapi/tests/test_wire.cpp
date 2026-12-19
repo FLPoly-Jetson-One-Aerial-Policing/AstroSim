@@ -207,3 +207,55 @@ TEST(Wire, DecodeEventRejectsBadMessages) {
   ASSERT_FALSE(bad_kind.ok());
   EXPECT_EQ(bad_kind.error().code, ErrorCode::UnknownKind);
 }
+
+TEST(Wire, ParserHandlesACrSplitFromItsLfAcrossChunks) {
+  SseParser parser;
+  EXPECT_TRUE(parser.feed("event: reload\r\ndata: x\r").empty());
+  EXPECT_TRUE(parser.feed("\n\r").empty());
+  const auto messages = parser.feed("\n");
+  ASSERT_EQ(messages.size(), 1U);
+  EXPECT_EQ(messages[0].event, "reload");
+  EXPECT_EQ(messages[0].data, "x");
+  EXPECT_FALSE(parser.failed());
+}
+
+TEST(Wire, ParserAcceptsBareCrLineEndings) {
+  SseParser parser;
+  EXPECT_TRUE(parser.feed("event: change\rdata: a\rdata: b\r").empty());
+  auto messages = parser.feed("\rdata: next\r\r");  // the final CR could still be half a CRLF
+  ASSERT_EQ(messages.size(), 1U);
+  EXPECT_EQ(messages[0].event, "change");
+  EXPECT_EQ(messages[0].data, "a\nb");
+  messages = parser.feed("data: more\r");  // the next byte shows it was a bare CR
+  ASSERT_EQ(messages.size(), 1U);
+  EXPECT_EQ(messages[0].data, "next");
+}
+
+TEST(Wire, ParserFailsOnAnOverlongLine) {
+  SseParser parser;
+  EXPECT_TRUE(parser.feed("data: " + std::string(kMaxSseEventBytes, 'x')).empty());
+  EXPECT_TRUE(parser.failed());
+  EXPECT_TRUE(parser.feed("\n\n").empty());  // stays failed and yields nothing
+  EXPECT_TRUE(parser.failed());
+}
+
+TEST(Wire, ParserFailsWhenEventDataGrowsPastTheCap) {
+  SseParser parser;
+  const std::string line = "data: " + std::string(kMaxSseEventBytes / 4, 'x') + "\n";
+  std::vector<SseMessage> messages;
+  for (int i = 0; i < 8 && !parser.failed(); ++i) {
+    for (auto& message : parser.feed(line)) {
+      messages.push_back(std::move(message));
+    }
+  }
+  EXPECT_TRUE(parser.failed());
+  EXPECT_TRUE(messages.empty());
+  EXPECT_TRUE(parser.feed("\n").empty());
+}
+
+TEST(Wire, ParserAcceptsAnEventJustUnderTheCap) {
+  SseParser parser;
+  const auto messages = parser.feed("data: " + std::string(kMaxSseEventBytes - 100, 'x') + "\n\n");
+  ASSERT_EQ(messages.size(), 1U);
+  EXPECT_FALSE(parser.failed());
+}

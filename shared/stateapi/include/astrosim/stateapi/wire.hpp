@@ -23,6 +23,8 @@ namespace astrosim::stateapi {
 inline constexpr std::size_t kMaxRequestBytes = 64 * 1024;
 /// @brief The longest allowed `source` string.
 inline constexpr std::size_t kMaxSourceLength = 64;
+/// @brief The most bytes @ref SseParser buffers for one line or one event's data (1 MiB).
+inline constexpr std::size_t kMaxSseEventBytes = 1 << 20;
 
 /// @brief The full state at one revision.
 struct Snapshot {
@@ -107,12 +109,18 @@ class SseParser {
   /// @return The messages completed by this chunk. Comments are dropped.
   std::vector<SseMessage> feed(std::string_view chunk);
 
+  /// @brief True once a line or an event's data exceeded @ref kMaxSseEventBytes. The stream is broken: the parser
+  /// drops everything fed after that and the caller should reconnect.
+  bool failed() const { return failed_; }
+
  private:
+  void fail();
   void process_line(const std::string& line, std::vector<SseMessage>& out);
 
   std::string buffer_;
   SseMessage current_;
   bool has_data_ = false;
+  bool failed_ = false;
 };
 
 /// @brief Decode a parsed server-sent event into a typed event.

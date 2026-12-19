@@ -75,7 +75,7 @@ class SseReader {
 
 class ServerTest : public ::testing::Test {
  protected:
-  void start(ServerOptions options = {50ms, 256, 64 * 1024, {}}) {
+  void start(ServerOptions options = {50ms, 256, 64 * 1024, 16, {}}) {
     server_ = std::make_unique<Server>(store_, std::move(options));
     port_ = server_->bind_to_any_port("127.0.0.1");
     ASSERT_GT(port_, 0);
@@ -299,7 +299,7 @@ TEST_F(ServerTest, StalledSubscriberIsClosedWithoutBlockingOthers) {
   std::condition_variable cv;
   bool stalled_entered = false;
   bool release = false;
-  ServerOptions options{50ms, 4, 64 * 1024, {}};
+  ServerOptions options{50ms, 4, 64 * 1024, 16, {}};
   options.before_write = [&](std::size_t id) {
     if (id != 1) {
       return;
@@ -345,4 +345,38 @@ TEST_F(ServerTest, StopEndsOpenStreams) {
   ASSERT_TRUE(reader.wait_for([](const SseReader& r) { return !r.messages().empty(); }));
   server_->stop();
   EXPECT_TRUE(reader.wait_for([](const SseReader& r) { return r.finished(); }));
+}
+
+TEST_F(ServerTest, StreamsOverTheCapGet503AndOtherRoutesStayResponsive) {
+  ServerOptions options{50ms, 256, 64 * 1024, 2, {}};
+  start(std::move(options));
+  SseReader first(port_);
+  SseReader second(port_);
+  ASSERT_TRUE(first.wait_for([](const SseReader& r) { return !r.messages().empty(); }));
+  ASSERT_TRUE(second.wait_for([](const SseReader& r) { return !r.messages().empty(); }));
+
+  auto c = client();
+  const auto refused = c.Get("/v1/events");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->status, 503);
+  EXPECT_EQ(json::parse(refused->body), (json{{"error", "unavailable"}, {"detail", "too many event streams"}}));
+
+  const auto begin = std::chrono::steady_clock::now();
+  const auto health = client().Get("/v1/health");
+  const auto posted = post(change_body("campus"));
+  const auto elapsed = std::chrono::steady_clock::now() - begin;
+  ASSERT_TRUE(health);
+  ASSERT_TRUE(posted);
+  EXPECT_EQ(health->status, 200);
+  EXPECT_EQ(posted->status, 200);
+  EXPECT_LT(elapsed, 500ms);
+}
+
+TEST_F(ServerTest, ConflictBodyCarriesTheCurrentRevision) {
+  start();
+  ASSERT_EQ(post(change_body("campus"))->status, 200);
+  const auto res = post(change_body("other", "0"));
+  ASSERT_TRUE(res);
+  EXPECT_EQ(res->status, 409);
+  EXPECT_EQ(json::parse(res->body), (json{{"error", "conflict"}, {"revision", 1}}));
 }

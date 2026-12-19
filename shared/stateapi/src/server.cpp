@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -21,6 +20,7 @@ namespace {
 using nlohmann::json;
 
 constexpr const char* kJson = "application/json";
+constexpr std::size_t kRegularWorkers = 8;  ///< Pool threads beyond the stream cap, for the short routes.
 
 /// @brief One connected event stream: a bounded queue of encoded frames, drained by the stream's writer thread.
 struct Subscriber {
@@ -73,6 +73,9 @@ bool is_json_content_type(std::string value) {
 struct Server::Impl {
   Impl(Store& store_in, ServerOptions options_in) : store(store_in), options(std::move(options_in)) {
     svr.set_payload_max_length(options.max_body);
+    // Every stream occupies a worker for its whole life. Eight more workers keep POST and health responsive.
+    const std::size_t workers = options.max_streams + kRegularWorkers;
+    svr.new_task_queue = [workers] { return new httplib::ThreadPool(workers); };
     svr.set_error_handler([](const httplib::Request&, httplib::Response& res) {
       if (!res.body.empty()) {
         return;
@@ -124,9 +127,7 @@ struct Server::Impl {
     if (!applied.ok()) {
       const Error& error = applied.error();
       if (error.code == ErrorCode::Conflict) {
-        std::uint64_t revision = 0;
-        std::from_chars(error.detail.data(), error.detail.data() + error.detail.size(), revision);
-        set_json(res, 409, json{{"error", to_string(error.code)}, {"revision", revision}});
+        set_json(res, 409, json{{"error", to_string(error.code)}, {"revision", error.revision.value_or(0)}});
       } else {
         set_error(res, status_for(error.code), to_string(error.code), error.detail);
       }
@@ -174,6 +175,10 @@ struct Server::Impl {
       const std::lock_guard lock(broadcast_mutex);
       if (stopping) {
         res.status = 503;
+        return;
+      }
+      if (subscribers.size() >= options.max_streams) {
+        set_error(res, 503, to_string(ErrorCode::Unavailable), "too many event streams");
         return;
       }
       subscriber = std::make_shared<Subscriber>(++next_subscriber_id);

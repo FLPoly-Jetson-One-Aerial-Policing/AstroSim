@@ -20,7 +20,7 @@ class Store {
   Snapshot snapshot() const;
 
   /// @brief Validate and apply a change.
-  /// @return The accepted change; `Conflict` (detail: the current revision) when `base_revision` is stale;
+  /// @return The accepted change; `Conflict` (`Error::revision`: the current revision) when `base_revision` is stale;
   ///         `InvalidPayload` when the change fails validation. The store is untouched on error. The revision
   ///         grows only for kinds that bump it.
   Result<ChangeEvent> apply(const ChangeRequest& request);

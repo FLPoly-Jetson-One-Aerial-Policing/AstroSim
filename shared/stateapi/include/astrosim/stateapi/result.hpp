@@ -3,6 +3,8 @@
  * @file result.hpp
  * @brief A value-or-error result type for the state API. Standard C++20 only.
  */
+#include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -16,7 +18,7 @@ enum class ErrorCode {
   BadRequest,      ///< The request is malformed: not JSON, wrong shape or bad envelope.
   UnknownKind,     ///< The message kind is not in the schema.
   InvalidPayload,  ///< The payload does not match the kind's fields or constraints.
-  Conflict,        ///< The request's base revision is stale; the error detail holds the current revision.
+  Conflict,        ///< The request's base revision is stale; `Error::revision` holds the current revision.
   Unavailable,     ///< The state API cannot be reached.
   Incompatible,    ///< The peer speaks an incompatible protocol major version.
 };
@@ -38,6 +40,8 @@ inline std::string_view to_string(ErrorCode code) {
 struct Error {
   ErrorCode code;
   std::string detail;
+  /// For `Conflict`: the revision the store (or server) was at. Empty for every other error.
+  std::optional<std::uint64_t> revision = std::nullopt;
 };
 
 /// @brief Either a value of type `T` or an @ref Error.

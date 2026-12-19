@@ -201,8 +201,11 @@ std::string encode_sse_ping() {
 }
 
 std::vector<SseMessage> SseParser::feed(std::string_view chunk) {
-  buffer_.append(chunk);
   std::vector<SseMessage> out;
+  if (failed_) {
+    return out;
+  }
+  buffer_.append(chunk);
   std::size_t start = 0;
   while (true) {
     const std::size_t end = buffer_.find_first_of("\r\n", start);
@@ -213,14 +216,32 @@ std::vector<SseMessage> SseParser::feed(std::string_view chunk) {
     if (buffer_[end] == '\r' && end + 1 == buffer_.size()) {
       break;
     }
+    if (end - start >= kMaxSseEventBytes) {
+      fail();
+      return out;
+    }
     process_line(buffer_.substr(start, end - start), out);
+    if (failed_) {
+      return out;
+    }
     start = end + 1;
     if (buffer_[end] == '\r' && buffer_[start] == '\n') {
       ++start;
     }
   }
   buffer_.erase(0, start);
+  if (buffer_.size() >= kMaxSseEventBytes) {
+    fail();
+  }
   return out;
+}
+
+void SseParser::fail() {
+  failed_ = true;
+  buffer_.clear();
+  buffer_.shrink_to_fit();
+  current_ = SseMessage{};
+  has_data_ = false;
 }
 
 void SseParser::process_line(const std::string& line, std::vector<SseMessage>& out) {
@@ -250,6 +271,9 @@ void SseParser::process_line(const std::string& line, std::vector<SseMessage>& o
     current_.data += value;
     current_.data += '\n';
     has_data_ = true;
+    if (current_.data.size() > kMaxSseEventBytes) {
+      fail();
+    }
   }
 }
 

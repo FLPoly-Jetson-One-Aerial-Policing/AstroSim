@@ -18,6 +18,7 @@ struct ServerOptions {
   std::chrono::milliseconds ping_interval{15000};  ///< Idle time before a `: ping` comment is sent.
   std::size_t subscriber_queue = 256;              ///< Events a subscriber may fall behind before it is closed.
   std::size_t max_body = 64 * 1024;                ///< Largest accepted request body, in bytes.
+  std::size_t max_streams = 16;                    ///< Open `/v1/events` streams allowed; one more gets 503.
 
   /// Test seam: called with the subscriber id (1, 2, ... in connection order) just before a stream writes a batch.
   /// Blocking in it simulates a socket whose peer has stopped reading. Leave empty in production.
@@ -27,7 +28,8 @@ struct ServerOptions {
 /// @brief Serves the routes of protocol v1 over a @ref Store and broadcasts accepted changes to subscribers.
 ///
 /// A subscriber that falls more than `subscriber_queue` events behind is closed; it never blocks the store or the
-/// other subscribers. Events reach every subscriber in revision order.
+/// other subscribers. Each stream holds one worker thread, so the pool has `max_streams + 8` workers: streams can
+/// never starve the other routes. Events reach every subscriber in revision order.
 class Server {
  public:
   /// @param store Must outlive the server.

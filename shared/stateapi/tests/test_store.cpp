@@ -62,7 +62,9 @@ TEST(Store, StaleBaseRevisionConflictsWithoutChange) {
   const auto stale = store.apply(map_request("other", 0));
   ASSERT_FALSE(stale.ok());
   EXPECT_EQ(stale.error().code, ErrorCode::Conflict);
-  EXPECT_EQ(stale.error().detail, "1");
+  EXPECT_FALSE(stale.error().detail.empty());
+  ASSERT_TRUE(stale.error().revision.has_value());
+  EXPECT_EQ(*stale.error().revision, 1U);
   EXPECT_EQ(store.snapshot(), before);
   EXPECT_TRUE(store.apply(map_request("other", 1)).ok());
   EXPECT_EQ(store.snapshot().settings.map.id, "other");
