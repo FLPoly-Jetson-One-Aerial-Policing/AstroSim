@@ -39,7 +39,7 @@ one line at startup with its version, port, epoch, protocol and schema hash.
 
 | Variable | Default | Meaning |
 |-|-|-|
-| `ASTROSIM_STATEAPI_BIND` | `0.0.0.0` | Address to listen on |
+| `ASTROSIM_STATEAPI_BIND` | `0.0.0.0` | Address to listen on. The orchestrator sets it to its publish address (`127.0.0.1` by default) in host network mode |
 | `ASTROSIM_STATEAPI_PORT` | `8767` | TCP port, 1 to 65535 |
 | `ASTROSIM_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
 

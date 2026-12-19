@@ -13,7 +13,7 @@ interface is a separate piece and is not part of this program.
 
 There are two ways to get going. Either way you need Podman or Docker installed and running.
 
-**From a release build.** A release build of `astrosim` (the one CI publishes) knows where its two images are
+**From a release build.** A release build of `astrosim` (the one CI publishes) knows where its three images are
 published and downloads them itself.
 
 1. Install Podman or Docker, and download and unpack the `astrosim` archive for your system.
@@ -24,7 +24,7 @@ published and downloads them itself.
 
 **From source.** A development build uses images you build yourself, and never downloads anything.
 
-1. Build the orchestrator and the two images once (needs a Linux machine with Podman or Docker; see
+1. Build the orchestrator and the three images once (needs a Linux machine with Podman or Docker; see
    [Building and testing](#building-and-testing)):
 
    ```sh
@@ -160,8 +160,8 @@ When several images fail, the most actionable code wins, in the order `pull_no_s
 `pull_not_found`, `pull_network`, `pull_failed`; `reason.detail` lists each image with its message. The orchestrator
 then waits before trying again, so a missing network does not make it hammer the registry: 15 s, 30 s, 1 min, 2 min,
 and 5 min from then on. The 5 s checks go on meanwhile and keep showing the same reason. Pressing **Stop** and then
-**Start** retries at once, and a success starts the count over. Because both images are downloaded in parallel, one
-can arrive while the other fails; the one that arrived is kept.
+**Start** retries at once, and a success starts the count over. Because the images are downloaded in parallel, some
+can arrive while another fails; the ones that arrived are kept.
 
 **Logs.** In the [session logs](#logs), each component whose image is downloaded gets `==== pull <image> ====`, every
 progress line, and then `==== pull done in 3m12s ====` (or `pull failed: ...`, or `pull cancelled`) in its own file
@@ -432,7 +432,7 @@ The snapshot (all keys camelCase; lists are `[]`, never `null`):
   the allowed hosts, so other machines can use the dashboard by name or address. A DNS alias that is neither is
   rejected.
 - The container runtime itself (Docker or Podman) gives whoever controls it control of the machine. The orchestrator
-  only runs the two configured images.
+  only runs the three configured images.
 
 ## Building and testing
 
@@ -443,13 +443,13 @@ orchestrator/build.sh          # binaries in build/orchestrator/
 orchestrator/build.sh --test   # gofmt, go vet, staticcheck and go test -race only
 ```
 
-A plain build is a development build: the components use the locally built `astrosim-engine` and `astrosim-fc`
-images, which are never downloaded. A release build also names the registry its images are published in. Set both
+A plain build is a development build: the components use the locally built `astrosim-engine`, `astrosim-fc` and
+`astrosim-state` images, which are never downloaded. A release build also names the registry its images are published in. Set both
 `ASTROSIM_IMAGE_REPOSITORY` (for example `ghcr.io/flpoly-jetson-one-aerial-policing`, lowercase) and
 `ASTROSIM_IMAGE_TAG` (for example `0.1.0`), or neither; `build.sh` refuses only one. They become the `IMAGE_REPOSITORY`
 and `IMAGE_TAG` build arguments of `build.Dockerfile`, and the binary then uses
-`<repository>/astrosim-engine:<tag>` and `<repository>/astrosim-fc:<tag>`. `astrosim --version` prints a second line,
-`images <engine image> <fc image>`, for release builds only. A `components.<id>.image` setting in the JSON file still
+`<repository>/astrosim-engine:<tag>`, `<repository>/astrosim-fc:<tag>` and `<repository>/astrosim-state:<tag>`.
+`astrosim --version` prints a second line, `images <engine image> <fc image> <state image>`, for release builds only. A `components.<id>.image` setting in the JSON file still
 overrides the image. `ASTROSIM_VERSION` replaces the `git describe` version the binary reports. See
 [Images and downloads](#images-and-downloads) for what a release build does with its images.
 

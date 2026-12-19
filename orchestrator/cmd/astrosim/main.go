@@ -98,7 +98,7 @@ func componentDefs(cfg config.Config, im components.Images) ([]component.Definit
 }
 
 // versionText is the output of --version: "astrosim <version>", and for a
-// release build a second line "images <engine image> <fc image>" naming the
+// release build a second line "images <engine image> <fc image> <state image>" naming the
 // images it downloads (scripts read it). A development build prints only the
 // first line.
 func versionText(im components.Images) (string, error) {

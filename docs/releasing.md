@@ -5,7 +5,7 @@ This page is for maintainers and contributors. Users only need to download an ar
 [Starting the simulator](../README.md#starting-the-simulator).
 
 Everything is built by one GitHub Actions workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It lints, builds
-and tests the orchestrator (on Linux and Windows) and both images, runs the end-to-end smoke test, and packages the archives.
+and tests the orchestrator (on Linux and Windows) and every image, runs the end-to-end smoke test, and packages the archives.
 A release is gated by the same checks as every pull request.
 
 ## What a build produces
@@ -29,8 +29,8 @@ the same bytes.
 
 ### The images
 
-The two images are published to the GitHub Container Registry as
-`ghcr.io/flpoly-jetson-one-aerial-policing/astrosim-engine` and `.../astrosim-fc`.
+The three images are published to the GitHub Container Registry as
+`ghcr.io/flpoly-jetson-one-aerial-policing/astrosim-engine`, `.../astrosim-fc` and `.../astrosim-state`.
 
 | Tag | Meaning |
 |-|-|
@@ -46,7 +46,7 @@ by rebuilding it.
 
 A release or nightly `astrosim` has its own image tag built in (`X.Y.Z` for a release, `sha-<sha7>` for a nightly), so it always
 downloads exactly the images it was tested with, the first time it runs. A binary built on a pull request or on your own machine
-uses the local images `astrosim-engine` and `astrosim-fc` and never downloads anything.
+uses the local images `astrosim-engine`, `astrosim-fc` and `astrosim-state` and never downloads anything.
 
 ## Versioning
 
@@ -91,8 +91,10 @@ latest release. A nightly `astrosim` downloads the `sha-<sha7>` images of its ow
 These are done once by a repository admin, after the pipeline has run for the first time. Nothing here is applied by merging a
 pull request.
 
-1. **Make the two packages public.** In the organisation, open *Packages*, choose `astrosim-engine`, then *Package settings*,
-   *Change visibility*, *Public*. Do the same for `astrosim-fc`. Until this is done, users cannot download the images without
+1. **Make the three packages public.** In the organisation, open *Packages*, choose `astrosim-engine`, then *Package settings*,
+   *Change visibility*, *Public*. Do the same for `astrosim-fc` and `astrosim-state`. The `astrosim-state` package first appears
+   when the first push to `main` after the state API landed publishes it, so an organisation owner has to make it public then.
+   Until all three are public, users cannot download the images without
    logging in, and the **smoke-pull** job fails, which blocks promotion and the nightly. That failure is the check working. Make the
    packages public and re-run the failed jobs. If the organisation does not allow public packages, an organisation owner has to
    enable that first.
