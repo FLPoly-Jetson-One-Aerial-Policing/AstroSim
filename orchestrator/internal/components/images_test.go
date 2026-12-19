@@ -26,6 +26,7 @@ func TestImagesApplyRelease(t *testing.T) {
 	want := map[string]string{
 		"engine": testRepo + "/astrosim-engine:0.1.0",
 		"fc":     testRepo + "/astrosim-fc:0.1.0",
+		"state":  testRepo + "/astrosim-state:0.1.0",
 	}
 	if !im.Release() || !reflect.DeepEqual(images(got), want) {
 		t.Errorf("release images = %v, want %v", images(got), want)

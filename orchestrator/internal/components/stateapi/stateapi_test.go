@@ -1,0 +1,95 @@
+package stateapi
+
+import (
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/component"
+	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/health"
+)
+
+func facts(o health.Observation) map[string]string {
+	m := map[string]string{}
+	for _, f := range o.Facts {
+		m[f.Key] = f.Value
+	}
+	return m
+}
+
+func TestDefinition(t *testing.T) {
+	d := Definition()
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if d.ID != "state" || d.Image != "astrosim-state" || d.DisplayName != "State API" {
+		t.Errorf("identity = %q %q %q", d.ID, d.Image, d.DisplayName)
+	}
+	if want := []component.PortSpec{{Name: "api", Proto: "tcp", Port: 8767}}; !reflect.DeepEqual(d.Ports, want) {
+		t.Errorf("ports = %+v", d.Ports)
+	}
+	if d.RestartGroup != "" || len(d.DependsOn) != 0 {
+		t.Errorf("group %q deps %v, want none", d.RestartGroup, d.DependsOn)
+	}
+	if d.ReadyTimeout != 30*time.Second || d.LivenessTimeout != 5*time.Second || d.StopTimeout != 3*time.Second {
+		t.Errorf("timeouts = %v %v %v", d.ReadyTimeout, d.LivenessTimeout, d.StopTimeout)
+	}
+	if !reflect.DeepEqual(d.PermanentExitCodes, []int{2}) {
+		t.Errorf("permanent exit codes = %v", d.PermanentExitCodes)
+	}
+	if d.BuildHint != "{runtime} build -t astrosim-state -f stateapi-container/Dockerfile ." {
+		t.Errorf("build hint = %q", d.BuildHint)
+	}
+}
+
+func TestProbeTargetsHealthEndpoint(t *testing.T) {
+	p, ok := Definition().Probe(component.DefaultStackContext()).(*health.HTTPGet)
+	if !ok {
+		t.Fatal("probe is not an HTTPGet")
+	}
+	if p.URL != "http://127.0.0.1:8767/v1/health" || p.Classify == nil {
+		t.Errorf("probe = %+v", p)
+	}
+}
+
+func TestClassifyHealthy(t *testing.T) {
+	o, ok := Classify(http.StatusOK, []byte(`{"ok":true,"protocol":"1.0","schemaHash":"x","epoch":"e","revision":7}`))
+	if !ok || !o.Healthy {
+		t.Fatalf("obs = %+v ok = %v", o, ok)
+	}
+	f := facts(o)
+	if f["revision"] != "7" || f["protocol"] != "1.0" || len(o.Facts) != 2 {
+		t.Errorf("facts = %+v", o.Facts)
+	}
+	if o.Facts[0].Label != "Revision" || o.Facts[1].Label != "Protocol" {
+		t.Errorf("labels = %+v", o.Facts)
+	}
+}
+
+func TestClassifyIncompatibleProtocol(t *testing.T) {
+	o, ok := Classify(http.StatusOK, []byte(`{"ok":true,"protocol":"2.0","revision":3}`))
+	if !ok || o.Healthy {
+		t.Fatalf("obs = %+v ok = %v", o, ok)
+	}
+	if got := facts(o)["protocol"]; got != "2.0 (incompatible, expected 1.x)" {
+		t.Errorf("protocol fact = %q", got)
+	}
+}
+
+func TestClassifyNotOKOrBadStatus(t *testing.T) {
+	if o, ok := Classify(http.StatusOK, []byte(`{"ok":false,"protocol":"1.0","revision":1}`)); !ok || o.Healthy {
+		t.Errorf("ok:false -> %+v %v", o, ok)
+	}
+	if o, ok := Classify(http.StatusInternalServerError, []byte(`{"ok":true,"protocol":"1.0","revision":1}`)); !ok || o.Healthy {
+		t.Errorf("500 -> %+v %v", o, ok)
+	}
+}
+
+func TestClassifyGarbage(t *testing.T) {
+	for _, body := range []string{"", "not json", `[]`, `{"ok":true}`, `{"ok":true,"protocol":"x","revision":1}`, `{"ok":true,"protocol":"1.0","revision":-1}`} {
+		if _, ok := Classify(http.StatusOK, []byte(body)); ok {
+			t.Errorf("Classify(%q) ok = true", body)
+		}
+	}
+}

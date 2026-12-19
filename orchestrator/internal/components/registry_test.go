@@ -15,7 +15,7 @@ func TestAllFormsAValidPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := p.Order(), []string{"engine", "fc"}; !reflect.DeepEqual(got, want) {
+	if got, want := p.Order(), []string{"engine", "fc", "state"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
 	// Engine and FC restart together.
@@ -24,6 +24,10 @@ func TestAllFormsAValidPlan(t *testing.T) {
 	}
 	if p.GroupOf("engine") != p.GroupOf("fc") {
 		t.Error("engine and fc are in different restart groups")
+	}
+	// The state API restarts alone.
+	if got, want := p.RestartSet(p.GroupOf("state")), []string{"state"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("state restart set = %v, want %v", got, want)
 	}
 }
 
@@ -53,6 +57,13 @@ func TestRunSpecs(t *testing.T) {
 	fcb := byID["fc"].RunSpec(bridge, "s1")
 	if fcb.Env["ASTROSIM_ENGINE_HOST"] != "engine" || fcb.Publish[0].HostPort != 8766 {
 		t.Errorf("fc bridge spec = %+v", fcb)
+	}
+
+	st := byID["state"].RunSpec(bridge, "s1")
+	if st.Name != "astrosim-state" || st.Image != "astrosim-state" || !reflect.DeepEqual(st.Aliases, []string{"state"}) ||
+		len(st.Publish) != 1 || st.Publish[0].HostAddr != "127.0.0.1" || st.Publish[0].HostPort != 8767 ||
+		st.Publish[0].ContainerPort != 8767 || st.Publish[0].Proto != "tcp" {
+		t.Errorf("state bridge spec = %+v", st)
 	}
 
 	enh := byID["engine"].RunSpec(host, "s1")

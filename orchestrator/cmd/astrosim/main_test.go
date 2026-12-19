@@ -393,7 +393,8 @@ func TestVersionReleaseListsImages(t *testing.T) {
 	var out, errb strings.Builder
 	code := run([]string{"--version"}, func(string) string { return "" }, &out, &errb)
 	want := "astrosim dev\nimages ghcr.io/flpoly-jetson-one-aerial-policing/astrosim-engine:0.1.0 " +
-		"ghcr.io/flpoly-jetson-one-aerial-policing/astrosim-fc:0.1.0\n"
+		"ghcr.io/flpoly-jetson-one-aerial-policing/astrosim-fc:0.1.0 " +
+		"ghcr.io/flpoly-jetson-one-aerial-policing/astrosim-state:0.1.0\n"
 	if code != 0 || out.String() != want {
 		t.Errorf("--version: %d %q, want %q", code, out.String(), want)
 	}
