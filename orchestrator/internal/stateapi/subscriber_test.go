@@ -259,7 +259,8 @@ func TestSubscriberReconnectsAfterServerRestart(t *testing.T) {
 }
 
 func TestSubscriberIncompatibleProtocolWarnsOnce(t *testing.T) {
-	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"`+Protocol+`"`, fmt.Sprintf(`"protocol":"%d.0"`, ProtocolMajor+1), 1)
+	wantProtocol := fmt.Sprintf("%d.0", ProtocolMajor+1)
+	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"`+Protocol+`"`, `"protocol":"`+wantProtocol+`"`, 1)
 	srv, n := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		write(w, frame("snapshot", "0", snap)+changeFrame(t))
 		hold(r)
@@ -275,8 +276,8 @@ func TestSubscriberIncompatibleProtocolWarnsOnce(t *testing.T) {
 	if n.Load() < 3 {
 		t.Fatalf("connections = %d, want retries", n.Load())
 	}
-	if got := lb.lines("WARN"); len(got) != 1 || !strings.Contains(got[0], "2.0") {
-		t.Errorf("warn lines = %v, want exactly one naming 2.0", got)
+	if got := lb.lines("WARN"); len(got) != 1 || !strings.Contains(got[0], wantProtocol) {
+		t.Errorf("warn lines = %v, want exactly one naming %s", got, wantProtocol)
 	}
 	if len(rcv.maps) != 0 {
 		t.Error("a change from an incompatible server was dispatched")
@@ -516,5 +517,144 @@ func TestSubscriberSameEpochIsNotAReload(t *testing.T) {
 	defer rcv.mu.Unlock()
 	if len(rcv.reloads) != 0 {
 		t.Errorf("reloads = %+v, want none", rcv.reloads)
+	}
+}
+
+func TestParseProtocolMatchesTheCppCheck(t *testing.T) {
+	valid := map[string][2]int{"1.0": {1, 0}, "0.0": {0, 0}, "12.345": {12, 345}, "1.000000009": {1, 9}}
+	for text, want := range valid {
+		major, minor, ok := ParseProtocol(text)
+		if !ok || major != want[0] || minor != want[1] {
+			t.Errorf("ParseProtocol(%q) = %d, %d, %v; want %v", text, major, minor, ok, want)
+		}
+		if got, ok := ProtocolMajorOf(text); !ok || got != want[0] {
+			t.Errorf("ProtocolMajorOf(%q) = %d, %v", text, got, ok)
+		}
+	}
+	for _, text := range []string{"", "1", "1.", ".1", "+1.0", "-0.x", "-1.0", "1.-0", "1.+0", "1.x", "a.1", "1.0.0",
+		" 1.0", "1.0 ", "1_0.0", "1234567890.0", "1.1234567890"} {
+		if major, minor, ok := ParseProtocol(text); ok {
+			t.Errorf("ParseProtocol(%q) = %d, %d, true; want malformed", text, major, minor)
+		}
+		if _, ok := ProtocolMajorOf(text); ok {
+			t.Errorf("ProtocolMajorOf(%q) accepted a malformed protocol", text)
+		}
+	}
+}
+
+func TestSubscriberMalformedProtocolIsIncompatible(t *testing.T) {
+	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"`+Protocol+`"`, `"protocol":"+1.0"`, 1)
+	srv, n := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, frame("snapshot", "0", snap)+changeFrame(t))
+		hold(r)
+	})
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stop()
+	if got := lb.lines("WARN"); len(got) != 1 || !strings.Contains(got[0], "+1.0") {
+		t.Errorf("warn lines = %v, want exactly one naming +1.0", got)
+	}
+	if len(rcv.maps) != 0 {
+		t.Error("a change from a server with a malformed protocol was dispatched")
+	}
+}
+
+// compatServer sends the given frames after a snapshot made from body, then holds the stream open.
+func compatServer(t *testing.T, snapshot string, frames ...string) (*httptest.Server, *atomic.Int32) {
+	return sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, frame("snapshot", "0", snapshot)+strings.Join(frames, ""))
+		hold(r)
+	})
+}
+
+func TestSubscriberSkipsAnUnknownKindWithOneWarning(t *testing.T) {
+	future := frame("change", "1", `{"kind":"future.set","payload":{"x":1},"revision":1,"source":"x"}`)
+	srv, n := compatServer(t, compact(t, "snapshot.json"), future, future, changeFrame(t))
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+	rcv.wait(t)
+	time.Sleep(50 * time.Millisecond)
+	_ = stop()
+	if n.Load() != 1 {
+		t.Errorf("connections = %d, want 1 (no reconnect)", n.Load())
+	}
+	got := lb.lines("WARN")
+	if len(got) != 1 || !strings.Contains(got[0], "future.set") {
+		t.Errorf("warn lines = %v, want exactly one naming future.set", got)
+	}
+	if len(rcv.maps) != 1 {
+		t.Errorf("maps = %+v, want the one after the unknown kind", rcv.maps)
+	}
+}
+
+func TestSubscriberDecodesLeniently(t *testing.T) {
+	var snap map[string]any
+	if err := json.Unmarshal([]byte(compact(t, "snapshot.json")), &snap); err != nil {
+		t.Fatal(err)
+	}
+	snap["futureKey"] = 1
+	settings := snap["settings"].(map[string]any)
+	settings["future"] = map[string]any{"a": 1}
+	settings["weather"].(map[string]any)["futureField"] = 3
+	delete(settings["map"].(map[string]any), "id") // a field an older server lacks
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := frame("change", "9", `{"kind":"map.set","payload":{"id":"campus","futureField":1},"revision":9,"source":"x","futureEnvelope":1}`)
+	srv, n := compatServer(t, string(data), change)
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+	rcv.wait(t)
+	_ = stop()
+	if n.Load() != 1 || len(rcv.maps) != 1 || rcv.maps[0].Value.ID != "campus" {
+		t.Errorf("connections = %d, maps = %+v; want 1 and the campus change", n.Load(), rcv.maps)
+	}
+	if got := lb.lines("WARN"); len(got) != 0 {
+		t.Errorf("warn lines = %v, want none", got)
+	}
+}
+
+func TestSubscriberSameMajorOtherMinorWarnsOnce(t *testing.T) {
+	protocol := fmt.Sprintf("%d.%d", ProtocolMajor, ProtocolMinor+1)
+	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"`+Protocol+`"`, `"protocol":"`+protocol+`"`, 1)
+	srv, n := compatServer(t, snap)
+	log, lb := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: Handlers{}, Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	time.Sleep(50 * time.Millisecond)
+	_ = stop()
+	if got := lb.lines("WARN"); len(got) != 1 || !strings.Contains(got[0], protocol) {
+		t.Errorf("warn lines = %v, want exactly one naming %s", got, protocol)
+	}
+	if n.Load() != 1 {
+		t.Errorf("connections = %d, want 1", n.Load())
+	}
+}
+
+func TestSubscriberSameMajorOtherSchemaHashWarnsOnceAcrossReconnects(t *testing.T) {
+	snap := strings.Replace(compact(t, "snapshot.json"), `"schemaHash":"`+SchemaHash+`"`, `"schemaHash":"other"`, 1)
+	srv, n := sseServer(t, func(i int, w http.ResponseWriter, r *http.Request) {
+		write(w, frame("snapshot", "0", snap))
+		if i < 3 {
+			return // the stream ends; the subscriber reconnects
+		}
+		hold(r)
+	})
+	log, lb := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: Handlers{}, Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stop()
+	if got := lb.lines("WARN"); len(got) != 1 {
+		t.Errorf("warn lines = %v, want exactly one", got)
 	}
 }

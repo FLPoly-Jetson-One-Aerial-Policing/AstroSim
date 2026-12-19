@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -112,6 +111,10 @@ type subscription struct {
 	epoch string
 	// warnedProtocol is the incompatible protocol already warned about.
 	warnedProtocol string
+	// warnedMinor is true once a same-major peer with another minor version or schema hash was logged.
+	warnedMinor bool
+	// warnedKinds holds the change kinds this build does not know that were already warned about.
+	warnedKinds map[string]bool
 }
 
 // once makes one connection and reads it until it ends. gotSnapshot reports
@@ -181,10 +184,11 @@ func staleOr(err error, timedOut bool, stale time.Duration) error {
 
 // snapshotBody is the JSON of a snapshot or reload event.
 type snapshotBody struct {
-	Protocol string          `json:"protocol"`
-	Epoch    string          `json:"epoch"`
-	Revision uint64          `json:"revision"`
-	Settings json.RawMessage `json:"settings"`
+	Protocol   string          `json:"protocol"`
+	SchemaHash string          `json:"schemaHash"`
+	Epoch      string          `json:"epoch"`
+	Revision   uint64          `json:"revision"`
+	Settings   json.RawMessage `json:"settings"`
 }
 
 // changeBody is the JSON of a change event.
@@ -204,7 +208,8 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 		if err := json.Unmarshal([]byte(m.data), &b); err != nil {
 			return false, fmt.Errorf("%s event: %w", m.event, err)
 		}
-		if major, ok := ProtocolMajorOf(b.Protocol); !ok || major != ProtocolMajor {
+		major, minor, ok := ParseProtocol(b.Protocol)
+		if !ok || major != ProtocolMajor {
 			if s.warnedProtocol != b.Protocol {
 				s.warnedProtocol = b.Protocol
 				s.log.Warn("the state API speaks an incompatible protocol; ignoring it",
@@ -213,7 +218,13 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 			return false, errIncompatible
 		}
 		s.warnedProtocol = ""
-		if _, err := DecodeSettings(b.Settings); err != nil {
+		if (minor != ProtocolMinor || b.SchemaHash != SchemaHash) && !s.warnedMinor {
+			s.warnedMinor = true
+			s.log.Warn("the state API differs from this build in minor version or schema; continuing",
+				"protocol", b.Protocol, "expected", Protocol, "schemaHash", b.SchemaHash, "expectedSchemaHash", SchemaHash)
+		}
+		// A server on another minor version may add or lack sections and fields.
+		if _, err := DecodeSettingsLenient(b.Settings); err != nil {
 			return false, fmt.Errorf("%s event settings: %w", m.event, err)
 		}
 		if m.event == "snapshot" {
@@ -239,7 +250,18 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 			s.log.Warn("ignoring an unreadable state API change", "err", err)
 			return false, nil
 		}
-		change, err := DecodeChange(b.Kind, b.Payload)
+		change, err := DecodeChangeLenient(b.Kind, b.Payload)
+		if errors.Is(err, ErrUnknownKind) {
+			// A newer minor version may add kinds; this build ignores them.
+			if !s.warnedKinds[b.Kind] {
+				if s.warnedKinds == nil {
+					s.warnedKinds = map[string]bool{}
+				}
+				s.warnedKinds[b.Kind] = true
+				s.log.Warn("ignoring a state API change of a kind this build does not know", "kind", b.Kind, "revision", b.Revision)
+			}
+			return false, nil
+		}
 		if err != nil {
 			s.log.Warn("ignoring an invalid state API change", "kind", b.Kind, "revision", b.Revision, "err", err)
 			return false, nil
@@ -254,14 +276,39 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 	}
 }
 
-// ProtocolMajorOf returns the major part of a "major.minor" protocol version, and false if it is malformed.
-func ProtocolMajorOf(protocol string) (int, bool) {
-	head, _, found := strings.Cut(protocol, ".")
+// maxProtocolDigits bounds each number of a protocol version, like the C++ check_protocol.
+const maxProtocolDigits = 9
+
+// ParseProtocol splits a "major.minor" protocol version. Each part is one to nine decimal digits and nothing
+// else; ok is false for anything malformed, which callers treat as incompatible.
+func ParseProtocol(protocol string) (major, minor int, ok bool) {
+	head, tail, found := strings.Cut(protocol, ".")
 	if !found {
+		return 0, 0, false
+	}
+	major, okMajor := parseDigits(head)
+	minor, okMinor := parseDigits(tail)
+	return major, minor, okMajor && okMinor
+}
+
+func parseDigits(text string) (int, bool) {
+	if text == "" || len(text) > maxProtocolDigits {
 		return 0, false
 	}
-	n, err := strconv.Atoi(head)
-	return n, err == nil && n >= 0
+	n := 0
+	for _, c := range text {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+// ProtocolMajorOf returns the major part of a "major.minor" protocol version, and false if it is malformed.
+func ProtocolMajorOf(protocol string) (int, bool) {
+	major, _, ok := ParseProtocol(protocol)
+	return major, ok
 }
 
 // sseMessage is one server-sent event.
