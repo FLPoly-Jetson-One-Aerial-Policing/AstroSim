@@ -369,3 +369,72 @@ TEST(Subscriber, CanBeRestartedAfterStop) {
   EXPECT_TRUE(std::holds_alternative<Connected>(events[0]));
   EXPECT_TRUE(std::holds_alternative<SnapshotEvent>(events[1]));
 }
+
+TEST(Subscriber, AnUndrainedQueueIsBoundedAndRecoversWithAFreshSnapshot) {
+  RunningServer server("epoch-1");
+  SubscriberOptions options = fast_options();
+  options.max_queued_events = 8;
+  Subscriber subscriber("127.0.0.1", server.port(), options);
+  subscriber.start();
+  Client client("127.0.0.1", server.port());
+  std::this_thread::sleep_for(200ms);  // connected, and nobody drains
+  for (int i = 0; i < 40; ++i) {
+    ASSERT_TRUE(client.post(map_request("map-" + std::to_string(i))).ok());
+  }
+  std::this_thread::sleep_for(600ms);
+
+  const auto events = subscriber.drain();
+  EXPECT_LE(events.size(), 12U);  // the cap plus the connection markers
+  EXPECT_NE(subscriber.last_error().find("overflow"), std::string::npos) << subscriber.last_error();
+  bool snapshot_seen = false;
+  std::uint64_t revision = 0;
+  for (const auto& event : events) {
+    if (const auto* snapshot = std::get_if<SnapshotEvent>(&event)) {
+      snapshot_seen = true;
+      revision = snapshot->snapshot.revision;
+    } else if (const auto* change = std::get_if<ChangeEvent>(&event)) {
+      revision = change->revision;
+    }
+  }
+  EXPECT_TRUE(snapshot_seen);
+  EXPECT_EQ(revision, 40U);  // what the owner sees ends at the current state
+  subscriber.stop();
+}
+
+TEST(Subscriber, AnOverflowThatDropsAnEpochChangeStillReportsIt) {
+  auto server = std::make_unique<RunningServer>("epoch-1");
+  const int port = server->port();
+  SubscriberOptions options = fast_options();
+  options.max_queued_events = 8;
+  Subscriber subscriber("127.0.0.1", port, options);
+  subscriber.start();
+  ASSERT_EQ(collect(subscriber, 2).size(), 2U);
+  server.reset();
+  server = std::make_unique<RunningServer>("epoch-2", port);
+  std::this_thread::sleep_for(400ms);  // reconnected; the EpochChanged is queued and not drained
+  Client client("127.0.0.1", port);
+  for (int i = 0; i < 40; ++i) {
+    ASSERT_TRUE(client.post(map_request("map-" + std::to_string(i))).ok());
+  }
+  std::this_thread::sleep_for(600ms);
+
+  bool epoch_changed = false;
+  bool plain_snapshot = false;
+  for (const auto& event : subscriber.drain()) {
+    epoch_changed = epoch_changed || std::holds_alternative<EpochChanged>(event);
+    plain_snapshot = plain_snapshot || std::holds_alternative<SnapshotEvent>(event);
+  }
+  EXPECT_TRUE(epoch_changed);
+  EXPECT_FALSE(plain_snapshot);
+  subscriber.stop();
+}
+
+TEST(Subscriber, StopReturnsPromptlyWhileConnectingToABlackHole) {
+  SubscriberOptions options = fast_options();  // default connect timeout
+  Subscriber subscriber("192.0.2.1", 9, options);
+  subscriber.start();
+  std::this_thread::sleep_for(50ms);  // inside the first connect attempt
+  const auto begin = std::chrono::steady_clock::now();
+  subscriber.stop();
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, 1500ms);
+}

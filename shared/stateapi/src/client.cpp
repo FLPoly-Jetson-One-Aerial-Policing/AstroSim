@@ -22,7 +22,6 @@ namespace {
 using nlohmann::json;
 
 constexpr const char* kJson = "application/json";
-constexpr std::chrono::milliseconds kConnectTimeout{2000};
 constexpr std::chrono::milliseconds kRequestTimeout{2000};
 
 void apply_timeouts(httplib::Client& client, std::chrono::milliseconds connect, std::chrono::milliseconds io) {
@@ -194,6 +193,23 @@ struct Subscriber::Impl {
     events.push_back(std::move(event));
   }
 
+  /// Queue an event from the stream. Returns false when the queue was full: the backlog (and this event) is dropped
+  /// and the caller must close the stream, so the reconnect delivers a snapshot of the full current state.
+  bool push_bounded(SubscriberEvent event) {
+    const std::lock_guard lock(mutex);
+    if (events.size() < options.max_queued_events) {
+      events.push_back(std::move(event));
+      return true;
+    }
+    // A dropped reload marker must not be lost: the next snapshot is reported as one.
+    const auto is_reload = [](const SubscriberEvent& e) {
+      return std::holds_alternative<EpochChanged>(e) || std::holds_alternative<ReloadEvent>(e);
+    };
+    reload_dropped = reload_dropped || is_reload(event) || std::any_of(events.begin(), events.end(), is_reload);
+    events.clear();
+    return false;
+  }
+
   void set_error(std::string message) {
     const std::lock_guard lock(mutex);
     error = std::move(message);
@@ -260,7 +276,7 @@ struct Subscriber::Impl {
   /// One connection: health check, then the stream until it ends.
   Outcome attempt(bool& got_snapshot) {
     httplib::Client http(host, port);
-    apply_timeouts(http, kConnectTimeout, kRequestTimeout);
+    apply_timeouts(http, options.connect_timeout, kRequestTimeout);
     {
       const std::lock_guard lock(mutex);
       if (stop_requested) {
@@ -304,6 +320,7 @@ struct Subscriber::Impl {
       }
       for (const SseMessage& message : parser.feed(std::string_view(data, length))) {
         const auto event = decode_event(message);
+        bool queued = true;
         if (!event.ok()) {
           stream_error = "bad event: " + event.error().detail;
           return false;
@@ -318,20 +335,21 @@ struct Subscriber::Impl {
             got_snapshot = true;
             push(Connected{true});
           }
-          const bool new_epoch = epoch.has_value() && *epoch != snapshot->snapshot.epoch;
+          const bool new_epoch = reload_dropped || (epoch.has_value() && *epoch != snapshot->snapshot.epoch);
+          reload_dropped = false;
           epoch = snapshot->snapshot.epoch;
-          if (new_epoch) {
-            push(EpochChanged{snapshot->snapshot});
-          } else {
-            push(*snapshot);
-          }
+          queued = new_epoch ? push_bounded(EpochChanged{snapshot->snapshot}) : push_bounded(*snapshot);
         } else if (!connected) {
           stream_error = "stream did not start with a snapshot";
           return false;
         } else if (const auto* change = std::get_if<ChangeEvent>(&event.value())) {
-          push(*change);
+          queued = push_bounded(*change);
         } else {
-          push(std::get<ReloadEvent>(event.value()));
+          queued = push_bounded(std::get<ReloadEvent>(event.value()));
+        }
+        if (!queued) {
+          stream_error = "event queue overflow (the owner is not draining): reconnecting for a fresh snapshot";
+          return false;
         }
       }
       if (parser.failed()) {
@@ -379,6 +397,7 @@ struct Subscriber::Impl {
   bool warned_minor = false;
   httplib::Client* active = nullptr;
   std::optional<std::string> epoch;  ///< Only touched by the subscriber thread.
+  bool reload_dropped = false;       ///< An overflow discarded a reload; guarded by `mutex` when written.
 };
 /// @endcond
 

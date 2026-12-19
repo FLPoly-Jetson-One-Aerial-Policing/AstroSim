@@ -4,6 +4,7 @@
  * @brief The state API client: request/response calls and a background event subscriber.
  */
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -64,6 +65,10 @@ struct SubscriberOptions {
   std::chrono::milliseconds backoff_min{250};      ///< First wait before reconnecting; doubles on each failure.
   std::chrono::milliseconds backoff_max{5000};     ///< Longest wait before reconnecting.
   std::chrono::milliseconds stale_timeout{45000};  ///< No data or ping for this long means the stream is dead.
+  /// Most events kept between calls to @ref Subscriber::drain. On overflow the backlog is dropped, the stream is
+  /// closed and the subscriber reconnects, so the owner sees a fresh snapshot of the full current state.
+  std::size_t max_queued_events = 1024;
+  std::chrono::milliseconds connect_timeout{500};  ///< Limit for opening a connection; bounds `stop()` too.
 };
 
 /// @brief Follows `/v1/events` on a background thread and reconnects with exponential backoff.
@@ -85,7 +90,8 @@ class Subscriber {
   /// @ref VersionProblem or @ref stop.
   void start();
 
-  /// @brief Stop the thread and wait for it; returns within about 100 ms. Safe to call more than once.
+  /// @brief Stop the thread and wait for it; returns within about 100 ms, or the connect timeout while a connection
+  /// attempt is in flight. Safe to call more than once.
   void stop();
 
   /// @brief Take the events received so far, oldest first. Never blocks for long.
