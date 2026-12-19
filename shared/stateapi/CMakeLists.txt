@@ -77,8 +77,8 @@ if(NOT TARGET httplib::httplib)
   set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
   set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
   FetchContent_Declare(httplib
-    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.72.0.tar.gz
-    URL_HASH SHA256=9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.69.0.tar.gz
+    URL_HASH SHA256=b3c60c5bc4c86dfa5b84281229d31c5ac975bc1b99707104fa912f9982e342f1
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(httplib)
 endif()
