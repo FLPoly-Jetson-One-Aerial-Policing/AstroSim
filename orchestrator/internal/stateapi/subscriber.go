@@ -1,0 +1,339 @@
+package stateapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// Defaults for Subscriber.
+const (
+	// DefaultBackoffMin is the first wait before reconnecting.
+	DefaultBackoffMin = 250 * time.Millisecond
+	// DefaultBackoffMax caps the wait before reconnecting.
+	DefaultBackoffMax = 5 * time.Second
+	// DefaultStaleTimeout is how long a stream may stay silent (no event and
+	// no ping) before it counts as dead. The server pings far more often.
+	DefaultStaleTimeout = 45 * time.Second
+	// MaxSSEBytes caps one line and one event's data, the same as the C++
+	// client's kMaxSseEventBytes.
+	MaxSSEBytes = 1 << 20
+)
+
+// Subscriber follows the state API's event stream (GET /v1/events) and hands
+// every accepted change to Handlers. It runs for the life of the
+// orchestrator and reconnects whenever the stream ends, so it works while the
+// state API container is stopped or restarting.
+type Subscriber struct {
+	// URL is the events endpoint, for example "http://127.0.0.1:8767/v1/events".
+	URL string
+	// Handlers receive the typed changes; a nil handler ignores its kind.
+	Handlers Handlers
+	// Logger receives the subscriber's log lines; nil means slog.Default().
+	Logger *slog.Logger
+	// Client is the HTTP client. It must not have an overall Timeout, which
+	// would cut the long-lived stream; nil means a plain client.
+	Client *http.Client
+	// BackoffMin and BackoffMax bound the wait between reconnects; zero means
+	// DefaultBackoffMin and DefaultBackoffMax.
+	BackoffMin, BackoffMax time.Duration
+	// StaleTimeout is the longest silence tolerated on a stream; zero means
+	// DefaultStaleTimeout.
+	StaleTimeout time.Duration
+}
+
+// errIncompatible marks a server whose protocol major this build cannot speak.
+var errIncompatible = errors.New("incompatible protocol")
+
+// Run follows the stream until ctx ends, then returns nil.
+func (s *Subscriber) Run(ctx context.Context) error {
+	log := s.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	lo, hi := s.BackoffMin, s.BackoffMax
+	if lo <= 0 {
+		lo = DefaultBackoffMin
+	}
+	if hi <= 0 {
+		hi = DefaultBackoffMax
+	}
+	if hi < lo {
+		hi = lo
+	}
+	run := &subscription{Subscriber: s, log: log}
+	wait := lo
+	for ctx.Err() == nil {
+		gotSnapshot, err := run.once(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		switch {
+		case errors.Is(err, errIncompatible):
+			wait = hi
+		case gotSnapshot:
+			wait = lo
+		}
+		// A stopped stack fails every attempt: say so once, after a success,
+		// and keep the repeats at Debug.
+		if run.healthy {
+			run.healthy = false
+			log.Info("state API event stream lost; reconnecting", "err", err)
+		} else {
+			log.Debug("state API event stream unavailable", "err", err, "retry_in", wait)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		if !errors.Is(err, errIncompatible) {
+			wait = min(wait*2, hi)
+		}
+	}
+	return nil
+}
+
+// subscription is the state that outlives one connection.
+type subscription struct {
+	*Subscriber
+	log *slog.Logger
+	// healthy is true from a received snapshot until the stream is lost.
+	healthy bool
+	// warnedProtocol is the incompatible protocol already warned about.
+	warnedProtocol string
+}
+
+// once makes one connection and reads it until it ends. gotSnapshot reports
+// whether the connection got as far as a valid snapshot.
+func (s *subscription) once(ctx context.Context) (gotSnapshot bool, err error) {
+	stale := s.StaleTimeout
+	if stale <= 0 {
+		stale = DefaultStaleTimeout
+	}
+	connCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(stale, func() { timedOut.Store(true); cancel() })
+	defer timer.Stop()
+
+	req, err := http.NewRequestWithContext(connCtx, http.MethodGet, s.URL, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	client := s.Client
+	if client == nil {
+		client = &http.Client{}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, staleOr(err, timedOut.Load(), stale)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	parser := newSSEParser(MaxSSEBytes)
+	buf := make([]byte, 16<<10)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			timer.Reset(stale)
+			msgs, perr := parser.feed(buf[:n])
+			for _, m := range msgs {
+				ok, herr := s.handle(m)
+				gotSnapshot = gotSnapshot || ok
+				if herr != nil {
+					return gotSnapshot, herr
+				}
+			}
+			if perr != nil {
+				return gotSnapshot, perr
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				rerr = errors.New("stream closed by the server")
+			}
+			return gotSnapshot, staleOr(rerr, timedOut.Load(), stale)
+		}
+	}
+}
+
+func staleOr(err error, timedOut bool, stale time.Duration) error {
+	if timedOut {
+		return fmt.Errorf("no data for %s", stale)
+	}
+	return err
+}
+
+// snapshotBody is the JSON of a snapshot or reload event.
+type snapshotBody struct {
+	Protocol string          `json:"protocol"`
+	Epoch    string          `json:"epoch"`
+	Revision uint64          `json:"revision"`
+	Settings json.RawMessage `json:"settings"`
+}
+
+// changeBody is the JSON of a change event.
+type changeBody struct {
+	Kind     string          `json:"kind"`
+	Payload  json.RawMessage `json:"payload"`
+	Revision uint64          `json:"revision"`
+	Source   string          `json:"source"`
+}
+
+// handle processes one event. It returns ok=true for a valid snapshot, and an
+// error when the connection should be dropped.
+func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
+	switch m.event {
+	case "snapshot", "reload":
+		var b snapshotBody
+		if err := json.Unmarshal([]byte(m.data), &b); err != nil {
+			return false, fmt.Errorf("%s event: %w", m.event, err)
+		}
+		if major, ok := protocolMajor(b.Protocol); !ok || major != ProtocolMajor {
+			if s.warnedProtocol != b.Protocol {
+				s.warnedProtocol = b.Protocol
+				s.log.Warn("the state API speaks an incompatible protocol; ignoring it",
+					"protocol", b.Protocol, "expected", fmt.Sprintf("%d.x", ProtocolMajor))
+			}
+			return false, errIncompatible
+		}
+		s.warnedProtocol = ""
+		if _, err := DecodeSettings(b.Settings); err != nil {
+			return false, fmt.Errorf("%s event settings: %w", m.event, err)
+		}
+		if m.event == "snapshot" {
+			s.healthy = true
+			s.log.Debug("state API snapshot", "revision", b.Revision, "epoch", b.Epoch)
+			return true, nil
+		}
+		s.log.Debug("state API reload", "revision", b.Revision, "epoch", b.Epoch)
+		s.Handlers.Dispatch(StateReload{}, Meta{Revision: b.Revision})
+		return false, nil
+	case "change":
+		var b changeBody
+		if err := json.Unmarshal([]byte(m.data), &b); err != nil {
+			s.log.Warn("ignoring an unreadable state API change", "err", err)
+			return false, nil
+		}
+		change, err := DecodeChange(b.Kind, b.Payload)
+		if err != nil {
+			s.log.Warn("ignoring an invalid state API change", "kind", b.Kind, "revision", b.Revision, "err", err)
+			return false, nil
+		}
+		meta := Meta{Revision: b.Revision, Source: b.Source}
+		s.log.Debug("state API change", "kind", b.Kind, "revision", b.Revision, "source", b.Source)
+		s.Handlers.Dispatch(change, meta)
+		return false, nil
+	default:
+		s.log.Debug("ignoring an unknown state API event", "event", m.event)
+		return false, nil
+	}
+}
+
+// protocolMajor returns the major part of a "major.minor" protocol version.
+func protocolMajor(protocol string) (int, bool) {
+	head, _, found := strings.Cut(protocol, ".")
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.Atoi(head)
+	return n, err == nil && n >= 0
+}
+
+// sseMessage is one server-sent event.
+type sseMessage struct {
+	event, id, data string
+}
+
+// sseParser incrementally parses a server-sent event stream. It accepts
+// CRLF, CR and LF line endings, comments, multi-line data and input split at
+// any byte.
+type sseParser struct {
+	max     int
+	line    []byte
+	cur     sseMessage
+	hasData bool
+	sawCR   bool
+}
+
+func newSSEParser(max int) *sseParser { return &sseParser{max: max} }
+
+// errSSETooLong marks a line or event over the cap.
+var errSSETooLong = errors.New("server-sent event too long")
+
+// feed consumes chunk and returns the events it completed. After an error the
+// stream is broken and the parser must be dropped.
+func (p *sseParser) feed(chunk []byte) ([]sseMessage, error) {
+	var out []sseMessage
+	for _, b := range chunk {
+		if p.sawCR {
+			p.sawCR = false
+			if b == '\n' {
+				continue
+			}
+		}
+		switch b {
+		case '\r':
+			p.sawCR = true
+			fallthrough
+		case '\n':
+			m, ok, err := p.endLine()
+			if err != nil {
+				return out, err
+			}
+			if ok {
+				out = append(out, m)
+			}
+		default:
+			p.line = append(p.line, b)
+			if len(p.line) > p.max {
+				return out, errSSETooLong
+			}
+		}
+	}
+	return out, nil
+}
+
+func (p *sseParser) endLine() (sseMessage, bool, error) {
+	line := string(p.line)
+	p.line = p.line[:0]
+	if line == "" {
+		m, ok := p.cur, p.hasData
+		p.cur, p.hasData = sseMessage{}, false
+		return m, ok, nil
+	}
+	if line[0] == ':' {
+		return sseMessage{}, false, nil
+	}
+	field, value, _ := strings.Cut(line, ":")
+	value = strings.TrimPrefix(value, " ")
+	switch field {
+	case "event":
+		p.cur.event = value
+	case "id":
+		p.cur.id = value
+	case "data":
+		if p.hasData {
+			p.cur.data += "\n"
+		}
+		p.cur.data += value
+		p.hasData = true
+		if len(p.cur.data) > p.max {
+			return sseMessage{}, false, errSSETooLong
+		}
+	}
+	return sseMessage{}, false, nil
+}

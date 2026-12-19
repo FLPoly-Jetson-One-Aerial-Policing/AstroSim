@@ -23,18 +23,21 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/api"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/browser"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/component"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/components"
+	componentsstateapi "github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/components/stateapi"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/config"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/instance"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/logging"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/logs"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/runtime"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/session"
+	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/stateapi"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/status"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/supervisor"
 	goruntime "runtime"
@@ -300,6 +303,19 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
+	// The state API event subscriber runs for the orchestrator's whole life
+	// and retries while the stack is stopped. It has no handlers yet: it is
+	// where lifecycle effects of state changes will plug in.
+	var subscriber sync.WaitGroup
+	subscriber.Add(1)
+	go func() {
+		defer subscriber.Done()
+		_ = (&stateapi.Subscriber{
+			URL:    "http://" + cfg.StackContext().ProbeAddr(componentsstateapi.Port) + "/v1/events",
+			Logger: log,
+		}).Run(baseCtx)
+	}()
+
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run(context.Background()) }()
 
@@ -343,7 +359,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		<-runErr
 	}
 
-	cancelBase() // ends event-stream requests so the server can close
+	cancelBase()      // ends event-stream requests so the server can close
+	subscriber.Wait() // it logs: it must be done before the logs close
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {

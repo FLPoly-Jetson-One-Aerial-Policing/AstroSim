@@ -1,0 +1,461 @@
+package stateapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// compact returns a golden file as one line of JSON, as the server sends it.
+func compact(t *testing.T, name string) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := json.Compact(&b, readGolden(t, name)); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func frame(event, id, data string) string {
+	return fmt.Sprintf("event: %s\nid: %s\ndata: %s\n\n", event, id, data)
+}
+
+func snapshotFrame(t *testing.T) string { return frame("snapshot", "0", compact(t, "snapshot.json")) }
+
+func changeFrame(t *testing.T) string {
+	return frame("change", "8", compact(t, "event.change.map.set.json"))
+}
+
+// logBuf is a goroutine-safe log sink.
+type logBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuf) lines(level string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, ln := range strings.Split(l.b.String(), "\n") {
+		if strings.Contains(ln, "level="+level+" ") {
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
+func newLogger() (*slog.Logger, *logBuf) {
+	lb := &logBuf{}
+	return slog.New(slog.NewTextHandler(lb, &slog.HandlerOptions{Level: slog.LevelDebug})), lb
+}
+
+type received struct {
+	mu      sync.Mutex
+	maps    []MapSet
+	metas   []Meta
+	reloads []Meta
+	ch      chan struct{}
+}
+
+func newReceived() *received { return &received{ch: make(chan struct{}, 100)} }
+
+func (r *received) handlers() Handlers {
+	return Handlers{
+		OnMapSet: func(m MapSet, meta Meta) {
+			r.mu.Lock()
+			r.maps = append(r.maps, m)
+			r.metas = append(r.metas, meta)
+			r.mu.Unlock()
+			r.ch <- struct{}{}
+		},
+		OnStateReload: func(_ StateReload, meta Meta) {
+			r.mu.Lock()
+			r.reloads = append(r.reloads, meta)
+			r.mu.Unlock()
+			r.ch <- struct{}{}
+		},
+	}
+}
+
+func (r *received) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-r.ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler not called")
+	}
+}
+
+func start(t *testing.T, s *Subscriber) (cancel func() error) {
+	t.Helper()
+	ctx, c := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	return func() error {
+		c()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("Run did not return after cancel")
+			return nil
+		}
+	}
+}
+
+// sseServer serves each connection with serve(n, w, r) where n counts from 1.
+func sseServer(t *testing.T, serve func(n int, w http.ResponseWriter, r *http.Request)) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		serve(int(n.Add(1)), w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+func write(w http.ResponseWriter, s string) {
+	_, _ = w.Write([]byte(s))
+	w.(http.Flusher).Flush()
+}
+
+func hold(r *http.Request) { <-r.Context().Done() }
+
+func TestSubscriberDispatchesTypedChange(t *testing.T) {
+	srv, _ := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t)+": ping\n\n"+changeFrame(t))
+		hold(r)
+	})
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+	rcv.wait(t)
+	if err := stop(); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	if len(rcv.maps) != 1 || rcv.maps[0].Value.ID != "campus" {
+		t.Errorf("maps = %+v", rcv.maps)
+	}
+	if rcv.metas[0] != (Meta{Revision: 8, Source: "golden"}) {
+		t.Errorf("meta = %+v", rcv.metas[0])
+	}
+	if got := lb.lines("DEBUG"); !hasLine(got, "kind=map.set", "revision=8", "source=golden") {
+		t.Errorf("no debug line for the change in %v", got)
+	}
+}
+
+func hasLine(lines []string, parts ...string) bool {
+outer:
+	for _, ln := range lines {
+		for _, p := range parts {
+			if !strings.Contains(ln, p) {
+				continue outer
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func TestSubscriberWithoutHandlersLogsChangeAtDebug(t *testing.T) {
+	srv, _ := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t)+changeFrame(t))
+		hold(r)
+	})
+	log, lb := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Logger: log})
+	deadline := time.Now().Add(5 * time.Second)
+	for !hasLine(lb.lines("DEBUG"), "kind=map.set") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stop()
+	if !hasLine(lb.lines("DEBUG"), "kind=map.set", "revision=8", "source=golden") {
+		t.Errorf("log = %q", lb.b.String())
+	}
+}
+
+func TestSubscriberSplitChunksAndLineEndings(t *testing.T) {
+	for name, conv := range map[string]func(string) string{
+		"LF":   func(s string) string { return s },
+		"CRLF": func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") },
+		"CR":   func(s string) string { return strings.ReplaceAll(s, "\n", "\r") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+				stream := conv(snapshotFrame(t) + ": ping\n\n" + changeFrame(t))
+				for i := 0; i < len(stream); i++ { // one byte per write
+					write(w, stream[i:i+1])
+				}
+				hold(r)
+			})
+			log, _ := newLogger()
+			rcv := newReceived()
+			stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+			rcv.wait(t)
+			_ = stop()
+			if rcv.maps[0].Value.ID != "campus" {
+				t.Errorf("maps = %+v", rcv.maps)
+			}
+		})
+	}
+}
+
+func TestSubscriberReloadEvent(t *testing.T) {
+	srv, _ := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t)+frame("reload", "3", compact(t, "snapshot.json")))
+		hold(r)
+	})
+	log, _ := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+	rcv.wait(t)
+	_ = stop()
+	if len(rcv.reloads) != 1 || rcv.reloads[0].Revision != 0 {
+		t.Errorf("reloads = %+v", rcv.reloads)
+	}
+	if len(rcv.maps) != 0 {
+		t.Errorf("a reload or snapshot reached OnMapSet: %+v", rcv.maps)
+	}
+}
+
+func TestSubscriberReconnectsAfterServerRestart(t *testing.T) {
+	srv, n := sseServer(t, func(n int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t))
+		if n == 1 {
+			return // the stream ends: the server went away
+		}
+		write(w, changeFrame(t))
+		hold(r)
+	})
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 20 * time.Millisecond})
+	rcv.wait(t)
+	_ = stop()
+	if n.Load() < 2 {
+		t.Errorf("connections = %d, want >= 2", n.Load())
+	}
+	if got := lb.lines("INFO"); len(got) != 1 {
+		t.Errorf("info lines = %v, want exactly one (first loss after a success)", got)
+	}
+}
+
+func TestSubscriberIncompatibleProtocolWarnsOnce(t *testing.T) {
+	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"1.0"`, `"protocol":"2.0"`, 1)
+	srv, n := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, frame("snapshot", "0", snap)+changeFrame(t))
+		hold(r)
+	})
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stop()
+	if n.Load() < 3 {
+		t.Fatalf("connections = %d, want retries", n.Load())
+	}
+	if got := lb.lines("WARN"); len(got) != 1 || !strings.Contains(got[0], "2.0") {
+		t.Errorf("warn lines = %v, want exactly one naming 2.0", got)
+	}
+	if len(rcv.maps) != 0 {
+		t.Error("a change from an incompatible server was dispatched")
+	}
+}
+
+func TestSubscriberStoppedStackIsQuiet(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close() // connection refused from here on
+	log, lb := newLogger()
+	stop := start(t, &Subscriber{URL: url, Logger: log, BackoffMin: 10 * time.Millisecond})
+	time.Sleep(time.Second)
+	if err := stop(); err != nil {
+		t.Errorf("Run = %v", err)
+	}
+	if got := lb.lines("INFO"); len(got) > 1 {
+		t.Errorf("info lines = %d, want at most 1: %v", len(got), got)
+	}
+	if got := lb.lines("WARN"); len(got) != 0 {
+		t.Errorf("warn lines = %v", got)
+	}
+}
+
+func TestSubscriberBadStatusRetries(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		http.Error(w, "no", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	log, _ := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	time.Sleep(150 * time.Millisecond)
+	_ = stop()
+	if n.Load() < 3 {
+		t.Errorf("requests = %d", n.Load())
+	}
+}
+
+func TestSubscriberStaleStreamReconnects(t *testing.T) {
+	srv, n := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t)) // then silence
+		hold(r)
+	})
+	log, _ := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Logger: log, StaleTimeout: 80 * time.Millisecond, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stop()
+	if n.Load() < 2 {
+		t.Errorf("connections = %d, want a reconnect after silence", n.Load())
+	}
+}
+
+func TestSubscriberPingKeepsStreamAlive(t *testing.T) {
+	srv, n := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t))
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(30 * time.Millisecond):
+				write(w, ": ping\n\n")
+			}
+		}
+	})
+	log, _ := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Logger: log, StaleTimeout: 100 * time.Millisecond})
+	time.Sleep(400 * time.Millisecond)
+	_ = stop()
+	if n.Load() != 1 {
+		t.Errorf("connections = %d, want 1", n.Load())
+	}
+}
+
+func TestSubscriberOversizedEventReconnects(t *testing.T) {
+	srv, n := sseServer(t, func(n int, w http.ResponseWriter, r *http.Request) {
+		if n == 1 {
+			write(w, "event: change\ndata: ")
+			chunk := strings.Repeat("a", 64<<10)
+			for i := 0; i < 20; i++ { // 1.25 MiB without a newline
+				if _, err := w.Write([]byte(chunk)); err != nil {
+					return
+				}
+			}
+			return
+		}
+		write(w, snapshotFrame(t)+changeFrame(t))
+		hold(r)
+	})
+	log, _ := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	rcv.wait(t)
+	_ = stop()
+	if n.Load() < 2 {
+		t.Errorf("connections = %d", n.Load())
+	}
+}
+
+func TestSubscriberBadChangeIsSkipped(t *testing.T) {
+	srv, _ := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		write(w, snapshotFrame(t)+
+			frame("change", "1", `{"kind":"nope.set","payload":{},"revision":1,"source":"x"}`)+
+			frame("change", "2", `not json`)+
+			changeFrame(t))
+		hold(r)
+	})
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+	rcv.wait(t)
+	_ = stop()
+	if got := lb.lines("WARN"); len(got) != 2 {
+		t.Errorf("warn lines = %v, want 2", got)
+	}
+}
+
+func TestSubscriberCancelWhileConnecting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hold(r) }))
+	defer srv.Close()
+	log, _ := newLogger()
+	stop := start(t, &Subscriber{URL: srv.URL, Logger: log})
+	time.Sleep(50 * time.Millisecond)
+	if err := stop(); err != nil {
+		t.Errorf("Run = %v", err)
+	}
+}
+
+func TestSSEParser(t *testing.T) {
+	cases := []struct {
+		name   string
+		chunks []string
+		want   []sseMessage
+	}{
+		{"lf", []string{"event: a\nid: 1\ndata: x\n\n"}, []sseMessage{{"a", "1", "x"}}},
+		{"crlf", []string{"event: a\r\ndata: x\r\n\r\n"}, []sseMessage{{"a", "", "x"}}},
+		{"cr", []string{"event: a\rdata: x\r\r"}, []sseMessage{{"a", "", "x"}}},
+		{"crlf split between cr and lf", []string{"data: x\r", "\n\r", "\n"}, []sseMessage{{"", "", "x"}}},
+		{"multi data", []string{"data: a\ndata: b\n\n"}, []sseMessage{{"", "", "a\nb"}}},
+		{"comment ignored", []string{": ping\n\ndata: x\n\n"}, []sseMessage{{"", "", "x"}}},
+		{"no space after colon", []string{"data:x\n\n"}, []sseMessage{{"", "", "x"}}},
+		{"two events", []string{"data: 1\n\ndata: 2\n\n"}, []sseMessage{{"", "", "1"}, {"", "", "2"}}},
+		{"byte at a time", strings.Split("event: c\nid: 9\ndata: d\n\n", ""), []sseMessage{{"c", "9", "d"}}},
+		{"incomplete", []string{"data: x\n"}, nil},
+		{"event name resets", []string{"event: a\ndata: 1\n\ndata: 2\n\n"}, []sseMessage{{"a", "", "1"}, {"", "", "2"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newSSEParser(1 << 20)
+			var got []sseMessage
+			for _, c := range tc.chunks {
+				msgs, err := p.feed([]byte(c))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, msgs...)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSSEParserCaps(t *testing.T) {
+	p := newSSEParser(16)
+	if _, err := p.feed([]byte("data: " + strings.Repeat("a", 32))); err == nil {
+		t.Error("an over-long line was accepted")
+	}
+	p = newSSEParser(16)
+	var err error
+	for i := 0; i < 5 && err == nil; i++ {
+		_, err = p.feed([]byte("data: 0123456789\n"))
+	}
+	if err == nil {
+		t.Error("over-long event data was accepted")
+	}
+}
