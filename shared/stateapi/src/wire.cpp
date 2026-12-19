@@ -35,14 +35,16 @@ json change_event_to_json(const ChangeEvent& event) {
   return out;
 }
 
-Result<ChangeEvent> change_event_from_json(const json& json_event) {
+Result<ChangeEvent> change_event_from_json(const json& json_event, Decode mode) {
   if (!json_event.is_object()) {
     return invalid("change event must be an object");
   }
-  for (const auto& item : json_event.items()) {
-    const std::string& key = item.key();
-    if (key != "kind" && key != "payload" && key != "revision" && key != "source") {
-      return invalid("unknown field " + key);
+  if (mode == Decode::Strict) {
+    for (const auto& item : json_event.items()) {
+      const std::string& key = item.key();
+      if (key != "kind" && key != "payload" && key != "revision" && key != "source") {
+        return invalid("unknown field " + key);
+      }
     }
   }
   const std::string* kind = find_string(json_event, "kind");
@@ -53,7 +55,7 @@ Result<ChangeEvent> change_event_from_json(const json& json_event) {
       payload == json_event.end()) {
     return invalid("change event needs kind, source, revision and payload");
   }
-  auto change = change_from_json(*kind, *payload);
+  auto change = change_from_json(*kind, *payload, mode);
   if (!change.ok()) {
     return change.error();
   }
@@ -61,14 +63,15 @@ Result<ChangeEvent> change_event_from_json(const json& json_event) {
 }
 
 Result<Event> decode_event_data(const std::string& event_name, const json& data) {
+  // A stream comes from a server that may be on another minor version, so it is decoded leniently.
   if (event_name == "change") {
-    auto event = change_event_from_json(data);
+    auto event = change_event_from_json(data, Decode::Lenient);
     if (!event.ok()) {
       return event.error();
     }
     return Event{std::move(event.value())};
   }
-  auto snapshot = snapshot_from_json(data);
+  auto snapshot = snapshot_from_json(data, Decode::Lenient);
   if (!snapshot.ok()) {
     return snapshot.error();
   }
@@ -142,14 +145,16 @@ json to_json(const Snapshot& snapshot) {
   return out;
 }
 
-Result<Snapshot> snapshot_from_json(const json& json_snapshot) {
+Result<Snapshot> snapshot_from_json(const json& json_snapshot, Decode mode) {
   if (!json_snapshot.is_object()) {
     return invalid("snapshot must be an object");
   }
-  for (const auto& item : json_snapshot.items()) {
-    const std::string& key = item.key();
-    if (key != "protocol" && key != "schemaHash" && key != "epoch" && key != "revision" && key != "settings") {
-      return invalid("unknown field " + key);
+  if (mode == Decode::Strict) {
+    for (const auto& item : json_snapshot.items()) {
+      const std::string& key = item.key();
+      if (key != "protocol" && key != "schemaHash" && key != "epoch" && key != "revision" && key != "settings") {
+        return invalid("unknown field " + key);
+      }
     }
   }
   const std::string* protocol = find_string(json_snapshot, "protocol");
@@ -161,7 +166,7 @@ Result<Snapshot> snapshot_from_json(const json& json_snapshot) {
       !revision->is_number_unsigned() || settings == json_snapshot.end()) {
     return invalid("snapshot needs protocol, schemaHash, epoch, revision and settings");
   }
-  auto parsed = settings_from_json(*settings);
+  auto parsed = settings_from_json(*settings, mode);
   if (!parsed.ok()) {
     return Error{parsed.error().code, "settings: " + parsed.error().detail};
   }
@@ -279,7 +284,7 @@ void SseParser::process_line(const std::string& line, std::vector<SseMessage>& o
 
 Result<Event> decode_event(const SseMessage& message) {
   if (message.event != "snapshot" && message.event != "change" && message.event != "reload") {
-    return Error{ErrorCode::UnknownKind, "unknown event " + message.event};
+    return Error{ErrorCode::UnknownKind, "event " + message.event};
   }
   const json data = json::parse(message.data, nullptr, false);
   if (data.is_discarded()) {

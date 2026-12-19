@@ -438,3 +438,218 @@ TEST(Subscriber, StopReturnsPromptlyWhileConnectingToABlackHole) {
   subscriber.stop();
   EXPECT_LT(std::chrono::steady_clock::now() - begin, 1500ms);
 }
+
+namespace {
+
+std::string snapshot_frame(const json& body) {
+  return "event: snapshot\nid: 0\ndata: " + body.dump() + "\n\n";
+}
+
+json snapshot_body(const std::string& protocol = std::string(kProtocol)) {
+  Snapshot snapshot;
+  snapshot.protocol = protocol;
+  snapshot.schema_hash = std::string(kSchemaHash);
+  snapshot.epoch = "frames";
+  return to_json(snapshot);
+}
+
+std::string change_frame(const json& event) {
+  return "event: change\nid: 1\ndata: " + event.dump() + "\n\n";
+}
+
+/// A server whose event stream sends the given raw frames at once and then stays silent; /v1/state answers `state`.
+class FrameServer {
+ public:
+  FrameServer(std::string frames, json state, std::string protocol = std::string(kProtocol))
+      : frames_(std::move(frames)), state_(std::move(state)), protocol_(std::move(protocol)) {
+    svr_.Get("/v1/health", [this](const httplib::Request&, httplib::Response& res) {
+      res.set_content(json{{"ok", true}, {"protocol", protocol_}, {"schemaHash", std::string(kSchemaHash)}}.dump(),
+                      "application/json");
+    });
+    svr_.Get("/v1/state", [this](const httplib::Request&, httplib::Response& res) {
+      res.set_content(state_.dump(), "application/json");
+    });
+    svr_.Get("/v1/events", [this](const httplib::Request&, httplib::Response& res) {
+      ++stream_requests_;
+      res.set_chunked_content_provider("text/event-stream",
+                                       [this, sent = false](std::size_t, httplib::DataSink& sink) mutable {
+                                         if (!sent) {
+                                           sent = true;
+                                           sink.write(frames_.data(), frames_.size());
+                                           return true;
+                                         }
+                                         std::unique_lock lock(mutex_);
+                                         cv_.wait(lock, [&] { return released_; });
+                                         sink.done();
+                                         return true;
+                                       });
+    });
+    port_ = svr_.bind_to_any_port("127.0.0.1");
+    thread_ = std::thread([this] { svr_.listen_after_bind(); });
+  }
+  ~FrameServer() {
+    {
+      const std::lock_guard lock(mutex_);
+      released_ = true;
+    }
+    cv_.notify_all();
+    svr_.stop();
+    thread_.join();
+  }
+
+  int port() const { return port_; }
+  int stream_requests() const { return stream_requests_; }
+
+ private:
+  std::string frames_;
+  json state_;
+  std::string protocol_;
+  httplib::Server svr_;
+  std::thread thread_;
+  int port_ = 0;
+  std::atomic<int> stream_requests_{0};
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  bool released_ = false;
+};
+
+json map_change_event(const std::string& id, std::uint64_t revision) {
+  return json{{"kind", "map.set"}, {"payload", {{"id", id}}}, {"revision", revision}, {"source", "s"}};
+}
+
+std::size_t count_of(const std::string& text, const std::string& needle) {
+  std::size_t count = 0;
+  for (auto at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) {
+    ++count;
+  }
+  return count;
+}
+
+}  // namespace
+
+TEST(SubscriberCompat, AnUnknownKindIsSkippedWithOneWarningAndNoReconnect) {
+  const json future = {{"kind", "future.set"}, {"payload", {{"x", 1}}}, {"revision", 1}, {"source", "s"}};
+  const std::string frames = snapshot_frame(snapshot_body()) + change_frame(future) + change_frame(future) +
+                             change_frame(map_change_event("campus", 2));
+  FrameServer server(frames, snapshot_body());
+  testing::internal::CaptureStderr();
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  subscriber.start();
+  auto events = collect(subscriber, 3);
+  std::this_thread::sleep_for(300ms);  // negative check: nothing else may arrive or reconnect
+  for (auto& event : subscriber.drain()) {
+    events.push_back(std::move(event));
+  }
+  subscriber.stop();
+  const std::string log = testing::internal::GetCapturedStderr();
+  ASSERT_EQ(events.size(), 3U);
+  EXPECT_TRUE(std::holds_alternative<Connected>(events[0]));
+  EXPECT_TRUE(std::get<Connected>(events[0]).connected);
+  EXPECT_TRUE(std::holds_alternative<SnapshotEvent>(events[1]));
+  ASSERT_TRUE(std::holds_alternative<ChangeEvent>(events[2]));
+  EXPECT_EQ(std::get<MapSet>(std::get<ChangeEvent>(events[2]).change).value.id, "campus");
+  EXPECT_EQ(server.stream_requests(), 1);
+  EXPECT_EQ(count_of(log, "future.set"), 1U) << log;
+}
+
+TEST(SubscriberCompat, AnUnknownEventNameIsSkipped) {
+  const std::string frames = snapshot_frame(snapshot_body()) + "event: mystery\nid: 1\ndata: {}\n\n" +
+                             change_frame(map_change_event("campus", 2));
+  FrameServer server(frames, snapshot_body());
+  testing::internal::CaptureStderr();
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  subscriber.start();
+  const auto events = collect(subscriber, 3);
+  subscriber.stop();
+  testing::internal::GetCapturedStderr();
+  ASSERT_EQ(events.size(), 3U);
+  EXPECT_TRUE(std::holds_alternative<ChangeEvent>(events[2]));
+  EXPECT_EQ(server.stream_requests(), 1);
+}
+
+TEST(SubscriberCompat, AKnownKindWithAnExtraFieldIsDelivered) {
+  json event = map_change_event("campus", 1);
+  event["payload"]["futureField"] = true;
+  event["futureEnvelope"] = 7;
+  FrameServer server(snapshot_frame(snapshot_body()) + change_frame(event), snapshot_body());
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  subscriber.start();
+  const auto events = collect(subscriber, 3);
+  subscriber.stop();
+  ASSERT_EQ(events.size(), 3U);
+  ASSERT_TRUE(std::holds_alternative<ChangeEvent>(events[2]));
+  EXPECT_EQ(std::get<MapSet>(std::get<ChangeEvent>(events[2]).change).value.id, "campus");
+}
+
+TEST(SubscriberCompat, ASnapshotWithUnknownSectionsAndFieldsKeepsTheKnownValues) {
+  json body = snapshot_body();
+  body["futureKey"] = 1;
+  body["settings"]["future"] = {{"a", 1}};
+  body["settings"]["weather"]["futureField"] = 3;
+  body["settings"]["weather"]["windSpeedMps"] = 7.5;
+  FrameServer server(snapshot_frame(body), body);
+
+  Client client("127.0.0.1", server.port());
+  const auto state = client.get_state();
+  ASSERT_TRUE(state.ok()) << state.error().detail;
+  EXPECT_EQ(state.value().settings.weather.wind_speed_mps, 7.5);
+
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  subscriber.start();
+  const auto events = collect(subscriber, 2);
+  subscriber.stop();
+  ASSERT_EQ(events.size(), 2U);
+  ASSERT_TRUE(std::holds_alternative<SnapshotEvent>(events[1]));
+  EXPECT_EQ(std::get<SnapshotEvent>(events[1]).snapshot.settings.weather.wind_speed_mps, 7.5);
+}
+
+TEST(SubscriberCompat, ASnapshotMissingASectionOrFieldTakesTheDefaults) {
+  json body = snapshot_body();
+  body["settings"].erase("weather");
+  body["settings"]["map"].erase("id");
+  FrameServer server(snapshot_frame(body), body);
+
+  Client client("127.0.0.1", server.port());
+  const auto state = client.get_state();
+  ASSERT_TRUE(state.ok()) << state.error().detail;
+  EXPECT_EQ(state.value().settings, Settings{});
+
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  subscriber.start();
+  const auto events = collect(subscriber, 2);
+  subscriber.stop();
+  ASSERT_EQ(events.size(), 2U);
+  ASSERT_TRUE(std::holds_alternative<SnapshotEvent>(events[1]));
+  EXPECT_EQ(std::get<SnapshotEvent>(events[1]).snapshot.settings, Settings{});
+}
+
+TEST(SubscriberCompat, AKnownFieldOfTheWrongTypeIsStillRejected) {
+  json body = snapshot_body();
+  body["settings"]["weather"]["windSpeedMps"] = "fast";
+  const auto parsed = snapshot_from_json(body, Decode::Lenient);
+  ASSERT_FALSE(parsed.ok());
+  EXPECT_NE(parsed.error().detail.find("windSpeedMps"), std::string::npos) << parsed.error().detail;
+  body["settings"]["weather"]["windSpeedMps"] = 61.0;  // out of range: validate() still runs
+  EXPECT_FALSE(snapshot_from_json(body, Decode::Lenient).ok());
+}
+
+TEST(SubscriberCompat, ADifferentMinorWarnsOnceAcrossHealthAndSnapshot) {
+  const std::string protocol = std::to_string(kProtocolMajor) + "." + std::to_string(kProtocolMinor + 1);
+  FrameServer server(snapshot_frame(snapshot_body(protocol)), snapshot_body(protocol), protocol);
+  testing::internal::CaptureStderr();
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  subscriber.start();
+  const auto events = collect(subscriber, 2);
+  subscriber.stop();
+  const std::string log = testing::internal::GetCapturedStderr();
+  ASSERT_EQ(events.size(), 2U);
+  EXPECT_EQ(count_of(log, "differs"), 1U) << log;
+}
+
+TEST(Wire, StrictDecodingStillRejectsUnknownAndMissingKeys) {
+  EXPECT_FALSE(change_from_json("map.set", json{{"id", "x"}, {"extra", 1}}).ok());
+  EXPECT_FALSE(change_from_json("weather.set", json::object()).ok());
+  EXPECT_TRUE(change_from_json("weather.set", json::object(), Decode::Lenient).ok());
+  EXPECT_TRUE(change_from_json("state.reload", json{{"extra", 1}}, Decode::Lenient).ok());
+  EXPECT_FALSE(decode_request(R"({"kind":"weather.set","payload":{"windSpeedMps":1},"source":"t"})").ok());
+}

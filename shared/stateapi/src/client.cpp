@@ -9,6 +9,7 @@
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -99,7 +100,7 @@ Result<Snapshot> Client::get_state() {
     return error_from_reply(*res);
   }
   const json body = json::parse(res->body, nullptr, false);
-  auto snapshot = snapshot_from_json(body);
+  auto snapshot = snapshot_from_json(body, Decode::Lenient);
   if (!snapshot.ok()) {
     return Error{ErrorCode::Unavailable, "bad state reply: " + snapshot.error().detail};
   }
@@ -153,6 +154,7 @@ struct Subscriber::Impl {
       const std::lock_guard lock(mutex);
       stop_requested = false;
       warned_minor = false;
+      warned_unknown.clear();
     }
     finished = false;
     thread = std::thread([this] {
@@ -273,6 +275,13 @@ struct Subscriber::Impl {
     return false;
   }
 
+  /// Log a change kind or event name this build does not know, once per name. Subscriber thread only.
+  void warn_unknown_once(const std::string& what) {
+    if (warned_unknown.insert(what).second) {
+      log::warn("state API: skipping unknown '{}' (the server may be on a newer minor version)", what);
+    }
+  }
+
   /// One connection: health check, then the stream until it ends.
   Outcome attempt(bool& got_snapshot) {
     httplib::Client http(host, port);
@@ -322,6 +331,11 @@ struct Subscriber::Impl {
         const auto event = decode_event(message);
         bool queued = true;
         if (!event.ok()) {
+          if (event.error().code == ErrorCode::UnknownKind) {
+            // A newer minor version may add kinds and events; old clients ignore them.
+            warn_unknown_once(event.error().detail);
+            continue;
+          }
           stream_error = "bad event: " + event.error().detail;
           return false;
         }
@@ -396,8 +410,9 @@ struct Subscriber::Impl {
   bool stop_requested = false;
   bool warned_minor = false;
   httplib::Client* active = nullptr;
-  std::optional<std::string> epoch;  ///< Only touched by the subscriber thread.
-  bool reload_dropped = false;       ///< An overflow discarded a reload; only the subscriber thread uses it.
+  std::optional<std::string> epoch;      ///< Only touched by the subscriber thread.
+  std::set<std::string> warned_unknown;  ///< Unknown kinds and events already warned about; subscriber thread only.
+  bool reload_dropped = false;           ///< An overflow discarded a reload; only the subscriber thread uses it.
 };
 /// @endcond
 

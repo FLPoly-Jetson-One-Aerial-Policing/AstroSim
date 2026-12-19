@@ -109,10 +109,13 @@ Result<ChangeRequest> decode_request(std::string_view body);
 /// @return The JSON object.
 nlohmann::json to_json(const Snapshot& snapshot);
 
-/// @brief Parse a snapshot; unknown or missing keys are an error.
+/// @brief Parse a snapshot.
 /// @param json A JSON object as produced by `to_json`.
+/// @param mode `Strict` rejects unknown and missing keys. `Lenient` ignores unknown top-level keys, sections and
+///        fields and takes the schema default for a missing section or field; known fields are still type-checked
+///        and validated. Clients use `Lenient` so a server on another minor version stays usable.
 /// @return The snapshot, or the reason it is invalid.
-Result<Snapshot> snapshot_from_json(const nlohmann::json& json);
+Result<Snapshot> snapshot_from_json(const nlohmann::json& json, Decode mode = Decode::Strict);
 
 /// @brief Frame an event as `event: ...\nid: <revision>\ndata: <one-line json>\n\n`.
 /// @param event The event to frame.
@@ -147,9 +150,11 @@ class SseParser {
   bool failed_ = false;
 };
 
-/// @brief Decode a parsed server-sent event into a typed event.
+/// @brief Decode a parsed server-sent event into a typed event. Payloads are decoded leniently (see
+///        `Decode::Lenient`), as the stream comes from a server that may be on another minor version.
 /// @param message The parsed message.
-/// @return The typed event, or the reason the message is invalid.
+/// @return The typed event, or the reason the message is invalid. An event name or change kind this build does not
+///         know is `UnknownKind` (its detail names it), which a receiver should skip, not treat as a broken stream.
 Result<Event> decode_event(const SseMessage& message);
 
 }  // namespace astrosim::stateapi
