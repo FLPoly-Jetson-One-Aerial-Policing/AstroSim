@@ -1,24 +1,28 @@
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include "astrosim/stateapi/version.hpp"
 
 using namespace astrosim::stateapi;
 
 TEST(Version, SameProtocolAndHash) {
-  EXPECT_EQ(check_protocol("1.0", kSchemaHash), Compatibility::Same);
+  EXPECT_EQ(check_protocol(kProtocol, kSchemaHash), Compatibility::Same);
 }
 
 TEST(Version, MinorDifferenceIsTolerated) {
-  EXPECT_EQ(check_protocol("1.3", kSchemaHash), Compatibility::NewerOrOlderMinor);
+  const std::string other_minor = std::to_string(kProtocolMajor) + "." + std::to_string(kProtocolMinor + 1);
+  EXPECT_EQ(check_protocol(other_minor, kSchemaHash), Compatibility::NewerOrOlderMinor);
 }
 
 TEST(Version, SchemaHashDifferenceIsTolerated) {
-  EXPECT_EQ(check_protocol("1.0", "0000"), Compatibility::NewerOrOlderMinor);
+  EXPECT_EQ(check_protocol(kProtocol, "0000"), Compatibility::NewerOrOlderMinor);
 }
 
 TEST(Version, MajorDifferenceIsIncompatible) {
-  EXPECT_EQ(check_protocol("2.0", kSchemaHash), Compatibility::IncompatibleMajor);
-  EXPECT_EQ(check_protocol("0.9", kSchemaHash), Compatibility::IncompatibleMajor);
+  const std::string minor = "." + std::to_string(kProtocolMinor);
+  EXPECT_EQ(check_protocol(std::to_string(kProtocolMajor + 1) + minor, kSchemaHash), Compatibility::IncompatibleMajor);
+  EXPECT_EQ(check_protocol(std::to_string(kProtocolMajor + 2) + minor, kSchemaHash), Compatibility::IncompatibleMajor);
 }
 
 TEST(Version, MalformedProtocols) {

@@ -3,6 +3,7 @@ package stateapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -44,8 +45,8 @@ func decodeGolden(t *testing.T, name string) Change {
 
 func TestDecodeChangeGoldenRequests(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(testdataDir, "request.*.json"))
-	if err != nil || len(files) != 3 {
-		t.Fatalf("golden request files = %v, %v; want 3", files, err)
+	if err != nil || len(files) < 3 {
+		t.Fatalf("golden request files = %v, %v; want at least the 3 checked below", files, err)
 	}
 	for _, file := range files {
 		decodeGolden(t, filepath.Base(file))
@@ -78,16 +79,16 @@ func TestDecodeSettingsGoldenSnapshot(t *testing.T) {
 		t.Errorf("snapshot is %s/%s, generated code is %s/%s",
 			snapshot.Protocol, snapshot.SchemaHash, Protocol, SchemaHash)
 	}
-	if ProtocolMajor != 1 || ProtocolMinor != 0 {
-		t.Errorf("protocol %d.%d, want 1.0", ProtocolMajor, ProtocolMinor)
+	if want := fmt.Sprintf("%d.%d", ProtocolMajor, ProtocolMinor); Protocol != want {
+		t.Errorf("Protocol = %q, want %q", Protocol, want)
 	}
 	settings, err := DecodeSettings(snapshot.Settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Settings{Map: MapSettings{ID: "default"}}
-	if settings != want {
-		t.Errorf("settings = %#v, want %#v", settings, want)
+	// Only the sections this test knows by name: the guide adds sections without editing it.
+	if settings.Map != (MapSettings{ID: "default"}) || settings.Weather != (WeatherSettings{}) {
+		t.Errorf("settings = %#v, want the defaults", settings)
 	}
 	out, err := json.Marshal(settings)
 	if err != nil {
@@ -152,25 +153,51 @@ func TestDecodeChangeErrors(t *testing.T) {
 	}
 }
 
+// goldenSettings returns the golden snapshot's settings as a generic map to mutate, so these tests keep
+// working when a section is added to the schema.
+func goldenSettings(t *testing.T) map[string]any {
+	t.Helper()
+	var snapshot struct {
+		Settings map[string]any `json:"settings"`
+	}
+	if err := json.Unmarshal(readGolden(t, "snapshot.json"), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot.Settings
+}
+
 func TestDecodeSettingsErrors(t *testing.T) {
-	const weather = `"weather":{"windSpeedMps":1,"windFromDeg":2,"gustSpeedMps":3}`
-	tests := []struct{ name, data, want string }{
-		{"not an object", `[]`, "settings must be an object"},
-		{"unknown section", `{"map":{"id":"a"},` + weather + `,"x":{}}`, "unknown field x"},
-		{"missing section", `{"map":{"id":"a"}}`, "weather: missing"},
-		{"section not an object", `{"map":1,` + weather + `}`, "map: payload must be an object"},
-		{"unknown field in a section", `{"map":{"id":"a","x":1},` + weather + `}`, "map: unknown field x"},
-		{"invalid value", `{"map":{"id":"a"},"weather":{"windSpeedMps":99,"windFromDeg":2,"gustSpeedMps":3}}`,
+	section := func(s map[string]any, name string) map[string]any { return s[name].(map[string]any) }
+	tests := []struct {
+		name   string
+		mutate func(map[string]any)
+		suffix string
+		want   string
+	}{
+		{"unknown section", func(s map[string]any) { s["x"] = map[string]any{} }, "", "unknown field x"},
+		{"missing section", func(s map[string]any) { delete(s, "weather") }, "", "weather: missing"},
+		{"section not an object", func(s map[string]any) { s["map"] = 1 }, "", "map: payload must be an object"},
+		{"unknown field in a section", func(s map[string]any) { section(s, "map")["x"] = 1 }, "", "map: unknown field x"},
+		{"invalid value", func(s map[string]any) { section(s, "weather")["windSpeedMps"] = 99 }, "",
 			"weather: windSpeedMps: 99 is above the maximum 60"},
-		{"trailing data", `{"map":{"id":"a"},` + weather + `} 1`, "unexpected data"},
+		{"trailing data", func(map[string]any) {}, " 1", "unexpected data"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := DecodeSettings([]byte(tc.data))
+			settings := goldenSettings(t)
+			tc.mutate(settings)
+			data, err := json.Marshal(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = DecodeSettings(append(data, tc.suffix...))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+	if _, err := DecodeSettings([]byte(`[]`)); err == nil || !strings.Contains(err.Error(), "settings must be an object") {
+		t.Errorf("not an object: error = %v", err)
 	}
 }
 

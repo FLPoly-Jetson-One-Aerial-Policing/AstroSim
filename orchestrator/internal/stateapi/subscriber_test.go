@@ -259,7 +259,7 @@ func TestSubscriberReconnectsAfterServerRestart(t *testing.T) {
 }
 
 func TestSubscriberIncompatibleProtocolWarnsOnce(t *testing.T) {
-	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"1.0"`, `"protocol":"2.0"`, 1)
+	snap := strings.Replace(compact(t, "snapshot.json"), `"protocol":"`+Protocol+`"`, fmt.Sprintf(`"protocol":"%d.0"`, ProtocolMajor+1), 1)
 	srv, n := sseServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		write(w, frame("snapshot", "0", snap)+changeFrame(t))
 		hold(r)

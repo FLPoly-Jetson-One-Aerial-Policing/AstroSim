@@ -302,7 +302,7 @@ class StubServer {
 }  // namespace
 
 TEST(Subscriber, IncompatibleMajorYieldsOneVersionProblemAndNoRetries) {
-  StubServer stub("2.0");
+  StubServer stub(std::to_string(kProtocolMajor + 1) + ".0");
   Subscriber subscriber("127.0.0.1", stub.port(), fast_options());
   subscriber.start();
   const auto events = collect(subscriber, 1);
@@ -319,7 +319,7 @@ TEST(Subscriber, IncompatibleMajorYieldsOneVersionProblemAndNoRetries) {
 }
 
 TEST(Subscriber, ASilentStreamIsReconnectedAfterTheStaleTimeout) {
-  StubServer stub("1.0");
+  StubServer stub{std::string(kProtocol)};
   SubscriberOptions options = fast_options();
   options.stale_timeout = 200ms;
   Subscriber subscriber("127.0.0.1", stub.port(), options);

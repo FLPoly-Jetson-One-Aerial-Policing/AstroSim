@@ -1,6 +1,7 @@
 package stateapi
 
 import (
+	"fmt"
 	"net/http"
 	"reflect"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/component"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/health"
+	apitypes "github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/stateapi"
 )
 
 func facts(o health.Observation) map[string]string {
@@ -54,12 +56,12 @@ func TestProbeTargetsHealthEndpoint(t *testing.T) {
 }
 
 func TestClassifyHealthy(t *testing.T) {
-	o, ok := Classify(http.StatusOK, []byte(`{"ok":true,"protocol":"1.0","schemaHash":"x","epoch":"e","revision":7}`))
+	o, ok := Classify(http.StatusOK, []byte(`{"ok":true,"protocol":"`+apitypes.Protocol+`","schemaHash":"x","epoch":"e","revision":7}`))
 	if !ok || !o.Healthy {
 		t.Fatalf("obs = %+v ok = %v", o, ok)
 	}
 	f := facts(o)
-	if f["revision"] != "7" || f["protocol"] != "1.0" || len(o.Facts) != 2 {
+	if f["revision"] != "7" || f["protocol"] != apitypes.Protocol || len(o.Facts) != 2 {
 		t.Errorf("facts = %+v", o.Facts)
 	}
 	if o.Facts[0].Label != "Revision" || o.Facts[1].Label != "Protocol" {
@@ -68,26 +70,27 @@ func TestClassifyHealthy(t *testing.T) {
 }
 
 func TestClassifyIncompatibleProtocol(t *testing.T) {
-	o, ok := Classify(http.StatusOK, []byte(`{"ok":true,"protocol":"2.0","revision":3}`))
+	other := fmt.Sprintf("%d.0", apitypes.ProtocolMajor+1)
+	o, ok := Classify(http.StatusOK, []byte(`{"ok":true,"protocol":"`+other+`","revision":3}`))
 	if !ok || o.Healthy {
 		t.Fatalf("obs = %+v ok = %v", o, ok)
 	}
-	if got := facts(o)["protocol"]; got != "2.0 (incompatible, expected 1.x)" {
+	if got := facts(o)["protocol"]; got != other+fmt.Sprintf(" (incompatible, expected %d.x)", apitypes.ProtocolMajor) {
 		t.Errorf("protocol fact = %q", got)
 	}
 }
 
 func TestClassifyNotOKOrBadStatus(t *testing.T) {
-	if o, ok := Classify(http.StatusOK, []byte(`{"ok":false,"protocol":"1.0","revision":1}`)); !ok || o.Healthy {
+	if o, ok := Classify(http.StatusOK, []byte(`{"ok":false,"protocol":"`+apitypes.Protocol+`","revision":1}`)); !ok || o.Healthy {
 		t.Errorf("ok:false -> %+v %v", o, ok)
 	}
-	if o, ok := Classify(http.StatusInternalServerError, []byte(`{"ok":true,"protocol":"1.0","revision":1}`)); !ok || o.Healthy {
+	if o, ok := Classify(http.StatusInternalServerError, []byte(`{"ok":true,"protocol":"`+apitypes.Protocol+`","revision":1}`)); !ok || o.Healthy {
 		t.Errorf("500 -> %+v %v", o, ok)
 	}
 }
 
 func TestClassifyGarbage(t *testing.T) {
-	for _, body := range []string{"", "not json", `[]`, `{"ok":true}`, `{"ok":true,"protocol":"x","revision":1}`, `{"ok":true,"protocol":"1.0","revision":-1}`} {
+	for _, body := range []string{"", "not json", `[]`, `{"ok":true}`, `{"ok":true,"protocol":"x","revision":1}`, `{"ok":true,"protocol":"` + apitypes.Protocol + `","revision":-1}`} {
 		if _, ok := Classify(http.StatusOK, []byte(body)); ok {
 			t.Errorf("Classify(%q) ok = true", body)
 		}
