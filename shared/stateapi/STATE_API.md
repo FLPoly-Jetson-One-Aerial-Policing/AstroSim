@@ -42,7 +42,7 @@ A snapshot is the whole state:
 }
 ```
 
-`settings` has one object per section, keyed by the section name in camelCase. A receiver MUST reject a snapshot with an unknown or missing key, at any level (see section 9 for what this means for versions).
+`settings` has one object per section, keyed by the section name in camelCase. A client receiving a snapshot ignores unknown top-level keys, sections and fields, and takes the schema default for a missing section or field; the fields it knows are still type-checked and validated (see section 9 for why).
 
 ## 3. Changes
 
@@ -67,7 +67,8 @@ Rules:
 - A `*.set` kind replaces its whole section. Its payload MUST contain every field of the section, and no other key. A partial update is a `400 invalid_payload`.
 - Every value is checked against the schema (type, `min`/`max`, `pattern`, `max_len`, enum `values`). Non-finite numbers cannot be sent in JSON; clients also reject them before sending.
 - `string` fields: `max_len` counts UTF-8 bytes, and `pattern` is matched against the whole value. See [codegen/README.md](codegen/README.md) for the exact grammar.
-- Checks run in this order and the first failure answers: body size (413), `Content-Type` (415), JSON envelope (400 `bad_request`), kind (400 `unknown_kind`), payload shape (400 `invalid_payload`: unknown, missing or mistyped field), `baseRevision` (409), payload constraints (400 `invalid_payload`: range, pattern, length, enum value). A rejected request never changes the state or the revision.
+- Checks run in this order and the first failure answers: body size (413), `Content-Type` (415), JSON envelope (400 `bad_request`), kind (400 `unknown_kind`), the payload (400 `invalid_payload`: an unknown, missing or mistyped field, then every constraint: range, pattern, length, enum value), and last `baseRevision` (409). The payload is decoded and validated before the store compares `baseRevision`, so a stale request with an out-of-range value gets the 400, not the 409. A rejected request never changes the state or the revision.
+- The server decodes a request strictly, whatever its client's version: a request from an older client for a section that has since gained a field is rejected with `invalid_payload` naming the missing field.
 - Changes are applied one at a time, and every subscriber receives the accepted changes in revision order.
 - `state.reload` changes no setting and does not raise the revision. It makes the server send a `reload` event with the full snapshot to every subscriber.
 
@@ -134,11 +135,11 @@ Protocol `1.0`, schema hash `f9a9931a0fb0446be3ede947b8ec0fa0ddcef3a07315cccfebb
 
 ### Kinds
 
-| Kind | Replaces or action | Description |
-|-|-|-|
-| `map.set` | replaces `map` | Replace the map settings. |
-| `state.reload` | action `reload` | Rebroadcast the full state to every subscriber without changing any setting. |
-| `weather.set` | replaces `weather` | Replace the weather settings. |
+| Kind | Replaces or action | Godot method | Godot signal | Description |
+|-|-|-|-|-|
+| `map.set` | replaces `map` | `request_map_set(map)` | `map_changed(map, revision, source)` | Replace the map settings. |
+| `state.reload` | action `reload` | `request_state_reload()` | `state_reloaded(settings)` | Rebroadcast the full state to every subscriber without changing any setting. |
+| `weather.set` | replaces `weather` | `request_weather_set(weather)` | `weather_changed(weather, revision, source)` | Replace the weather settings. |
 
 ### Settings sections
 
@@ -191,18 +192,12 @@ The server's limits are `ServerOptions` in `include/astrosim/stateapi/server.hpp
 
 Rules for a client:
 
-- A different **major**: the client MUST NOT talk to the server. It refuses to connect and reports why: the C++ `Subscriber` pushes a `VersionProblem`, stops retrying and sets `last_error()`; `AstroSimStateLink` emits `connection_changed(false)` and puts the reason in `get_last_error()`; the orchestrator logs a warning and shows the protocol on the dashboard, where the state API does not count as healthy.
+- A different **major**, or a `protocol` that is not `MAJOR.MINOR` (digits only): the client MUST NOT talk to the server. It refuses to connect and reports why: the C++ `Subscriber` pushes a `VersionProblem`, stops retrying and sets `last_error()`; `AstroSimStateLink` always emits `connection_changed(false)` (also when it never connected) and puts the reason in `get_last_error()`; the orchestrator logs a warning and shows the protocol on the dashboard, where the state API does not count as healthy.
 - The same major with a different minor or schema hash: the client continues and logs the difference once (a warning).
-- A client SHOULD ignore a kind it does not know.
-
-What the clients do today, because it is narrower than that last rule:
-
-| Client | Unknown `kind` in a `change` event | Unknown section or field in a snapshot |
-|-|-|-|
-| Go subscriber (orchestrator) | Ignored with a warning in the log; the stream stays up | Rejected; the connection is dropped and retried |
-| C++ `Subscriber` (and so `AstroSimStateLink`) | The event is a decode error: the connection is dropped and retried | Rejected; the connection is dropped and retried |
-
-All payload and snapshot decoding is strict: unknown and missing fields are errors. So a minor bump is safe to deploy only when the server and every client are built from the same schema, which is the case for the images and the orchestrator released together. Mixing builds that differ in minor connects and logs the difference, but a client that does not know a new section or field cannot read the snapshot, and a C++ client reconnects on every event of a kind it does not know. A future change can make the clients tolerate that; until then treat a minor bump as a lockstep upgrade.
+- A client receiving from a server ignores what it does not know and defaults what it lacks. This is what makes a minor bump safe, because a minor bump only adds kinds, and fields that have defaults:
+  - An unknown `kind` in a `change` event is skipped with one warning per kind. The stream stays up; there is no reconnect and no error. An unknown SSE event name is skipped too.
+  - In a `snapshot`, a `reload` and a `change` payload, unknown top-level keys, sections and fields are ignored, and a missing section or field takes its schema default. Known fields are still type-checked and validated, so a wrong type or an out-of-range value is an error.
+- The server stays strict: it decodes every request with no unknown and no missing field (section 3). A request from an older client for a section that gained a field is rejected with `invalid_payload` naming the missing field. Upgrade the clients that send requests along with the server.
 
 ## 10. Client behaviour
 
@@ -219,6 +214,8 @@ All payload and snapshot decoding is strict: unknown and missing fields are erro
 ### Go subscriber (orchestrator)
 
 `orchestrator/internal/stateapi.Subscriber` runs for the life of the orchestrator and reconnects with backoff while the stack is stopped. It decodes every `change` into a typed value and calls `Handlers.Dispatch`, which calls the handler for that kind (`OnMapSet`, ...); a nil handler ignores its kind. A `reload` event, and a `snapshot` whose epoch differs from the previous one (the state API restarted), call `OnStateReload`: **a new epoch counts as a reload**. In this version no handler acts, and every change is logged at debug.
+
+`Subscriber.OnSettings func(Settings, Meta)` receives the full current settings whenever the subscriber may have missed changes: on the first snapshot of the process, on every `reload`, on a new epoch (after `OnStateReload`), and on a snapshot of the same epoch whose revision differs from the last one seen (from a snapshot or a change). An unchanged same-epoch reconnect does not call it. Handlers and `OnSettings` run on the stream goroutine, one at a time, and MUST NOT block: a slow one stalls the stream.
 
 ### Godot `AstroSimStateLink` (`display/`)
 
@@ -237,10 +234,10 @@ A kind is declared once, in the schema. The generator then produces its typed C+
 3. **Regenerate the committed outputs** and commit them with the schema (commands below). C++ and Godot code are generated at build time and are never committed. CI regenerates the committed outputs and fails on any difference.
 4. **Add tests** the kind needs beyond the generated golden files, and update the Python tests that pin the real schema.
 5. **Implement the effect** where it belongs:
-   - A C++ component (the engine, the flight computer) links `astrosim::stateapi`, runs a `Subscriber` and handles the typed change in its loop.
+   - A C++ component (the engine, the flight computer) links `astrosim::stateapi`, runs a `Subscriber` and handles the typed change in its loop. The generated C++ is produced at build time, so that component's image build stage needs `python3` 3.11 or newer for the generator.
    - A lifecycle effect (restarting a container, switching the world) is a typed handler in the orchestrator, `Handlers.On<Kind>`.
    - The Godot display gets a typed `request_<kind>` method and a `<section>_changed` signal from the generator; it decides what to do on the signal.
-6. **Document** the effect where its component is documented, and update `display/README.md` if the Godot API list there should show the new kind.
+6. **Document** the effect where its component is documented. Do not hand-edit per-kind tables: the generated block of this document (section 7) names the Godot members, and `display/README.md` links to it.
 
 Until step 5 is done a kind is only stored and broadcast: the state API accepts it, every subscriber hears it, nothing acts on it. That is how `map.set` and `weather.set` are today (the effects are issues #52 and #32; the engine and flight computer subscribing is #92).
 
@@ -309,7 +306,7 @@ replaces = "time_of_day"
 **5. Where the effect goes.** Nothing acts yet, so each consumer adds its part:
 
 - **The engine** (issue #92): the engine process links `astrosim::stateapi`, starts a `Subscriber`, and each frame handles what `drain()` returns. `SnapshotEvent`, `EpochChanged` and `ReloadEvent` carry the whole state: apply `snapshot.settings.time_of_day.hour`. A `ChangeEvent` carries `std::get_if<TimeOfDaySet>(&event.change)`; apply `->value.hour`.
-- **The orchestrator**, for a lifecycle effect (the way issue #52's map switch will restart the engine): in `orchestrator/cmd/astrosim/main.go`, give the `stateapi.Subscriber` a handler, `Handlers: stateapi.Handlers{OnTimeOfDaySet: func(c stateapi.TimeOfDaySet, m stateapi.Meta) { ... }}`. A change of the hour needs no restart, so the orchestrator would leave `OnTimeOfDaySet` nil.
+- **The orchestrator**, for a lifecycle effect (the way issue #52's map switch will restart the engine): in `orchestrator/cmd/astrosim/main.go`, give the `stateapi.Subscriber` a handler (it runs on the stream goroutine and must not block; use `OnSettings` to learn the full current settings at startup and after a missed change), `Handlers: stateapi.Handlers{OnTimeOfDaySet: func(c stateapi.TimeOfDaySet, m stateapi.Meta) { ... }}`. A change of the hour needs no restart, so the orchestrator would leave `OnTimeOfDaySet` nil.
 - **The Godot display**: connect to `time_of_day_changed` on the `AstroSimStateLink` node and move the sun; also read `get_settings().time_of_day.hour` after `connection_changed(true)` and on `state_reloaded`, which is when the whole state is new.
 
 **6. Tests to add.** Tests that must be edited, and tests that should be extended.

@@ -234,29 +234,17 @@ Follows the simulator's settings through the state API and sends changes to it.
 | `get_stats() -> Dictionary` | Counters for troubleshooting: `received`, `requests_sent`, `requests_failed`, `reconnects`, `connected` |
 | `request_<kind>(...)` | One typed method per kind of change. Generated, see below |
 
-Signals are emitted from `poll()`, on the main thread. If the link cannot connect it keeps retrying. If the state API speaks an incompatible protocol version, the link stops retrying, reports `connection_changed(false)` and puts the reason in `get_last_error()`.
+Signals are emitted from `poll()`, on the main thread. If the link cannot connect it keeps retrying. If the state API speaks an incompatible protocol version, the link stops retrying, always reports `connection_changed(false)` (even if it never connected) and puts the reason in `get_last_error()`. A server on a newer minor version works: the link ignores kinds, sections and fields it does not know.
+
+Every request is sent with the source `godot:` followed by the node's path, with each byte that is not printable ASCII replaced by `_`, cut to at most 64 bytes. The state API shows it to every subscriber and logs it.
 
 #### The settings classes are generated
 
-The settings classes, the `request_<kind>` methods and the `<section>_changed` signals are generated from one schema file, `shared/stateapi/schema/kinds.toml`, so they always match what the simulator accepts. At the time of writing they are:
-
-| Class | Properties |
-|-|-|
-| `AstroSimMapSettings` | `id` (a map name of lower-case letters, digits, `_` and `-`, up to 64 characters) |
-| `AstroSimWeather` | `wind_speed_mps` (0 to 60), `wind_from_deg` (0 to 360), `gust_speed_mps` (0 to 60) |
-| `AstroSimSettings` | `map` (`AstroSimMapSettings`), `weather` (`AstroSimWeather`) |
-
-| Request | Signal when it is accepted |
-|-|-|
-| `request_map_set(map: AstroSimMapSettings)` | `map_changed(map: AstroSimMapSettings, revision, source)` |
-| `request_weather_set(weather: AstroSimWeather)` | `weather_changed(weather: AstroSimWeather, revision, source)` |
-| `request_state_reload()` | `state_reloaded(settings)` for every subscriber |
-
-This list may be out of date. The complete and current description, with units, limits and defaults, is in [STATE_API.md](../shared/stateapi/STATE_API.md).
+The settings classes, the `request_<kind>` methods and the `<section>_changed` signals are generated from one schema file, `shared/stateapi/schema/kinds.toml`, so they always match what the simulator accepts. Their names, properties, units, limits and defaults are listed in [STATE_API.md](../shared/stateapi/STATE_API.md#7-message-kinds), which is generated from the same schema. `request_state_reload()` asks the state API to send `state_reloaded(settings)` to every subscriber.
 
 ## Several displays
 
-The addon only listens, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default).
+The aircraft links only listen, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default). Each `AstroSimStateLink` also holds one event stream open, and the state API allows 16 at a time. Several displays can change the settings; the last accepted change wins.
 
 ## Troubleshooting
 

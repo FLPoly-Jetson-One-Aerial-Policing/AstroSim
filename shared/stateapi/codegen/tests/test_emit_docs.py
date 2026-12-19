@@ -28,9 +28,15 @@ def test_block_is_replaced_and_the_rest_is_untouched(tmp_path: pathlib.Path) -> 
 
 def test_kinds_table(tmp_path: pathlib.Path) -> None:
     text = _emit(PAGE, tmp_path)
-    assert "| Kind | Replaces or action | Description |" in text
-    assert "| `map.set` | replaces `map` | Replace the map settings. |" in text
-    assert "| `state.reload` | action `reload` |" in text
+    assert "| Kind | Replaces or action | Godot method | Godot signal | Description |" in text
+    assert (
+        "| `map.set` | replaces `map` | `request_map_set(map)` "
+        "| `map_changed(map, revision, source)` | Replace the map settings. |"
+    ) in text
+    assert (
+        "| `state.reload` | action `reload` | `request_state_reload()` "
+        "| `state_reloaded(settings)` |"
+    ) in text
     assert text.index("`map.set`") < text.index("`state.reload`") < text.index("`weather.set`")
 
 

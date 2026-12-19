@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from astrosim_stateapi_codegen.naming import camel
+from astrosim_stateapi_codegen.naming import camel, kind_ident
 from astrosim_stateapi_codegen.schema import Field, Kind, Scalar, Schema, Section
 
 BEGIN = "<!-- BEGIN GENERATED: kinds -->"
@@ -54,9 +54,22 @@ def _field_row(field: Field) -> str:
     return "|" + "".join(f" {cell} |" if cell else " |" for cell in cells)
 
 
+def _godot_members(kind: Kind) -> tuple[str, str]:
+    """The ``AstroSimStateLink`` method and signal of ``kind``, as written in the Godot docs."""
+    method = f"request_{kind_ident(kind.name)}"
+    if kind.replaces:
+        return (
+            f"`{method}({kind.replaces})`",
+            f"`{kind.replaces}_changed({kind.replaces}, revision, source)`",
+        )
+    return f"`{method}()`", "`state_reloaded(settings)`" if kind.action == "reload" else ""
+
+
 def _kind_row(kind: Kind) -> str:
     effect = f"replaces `{kind.replaces}`" if kind.replaces else f"action `{kind.action}`"
-    return f"| `{kind.name}` | {effect} | {_cell(kind.description)} |"
+    method, signal = _godot_members(kind)
+    cells = (f"`{kind.name}`", effect, method, signal, _cell(kind.description))
+    return "|" + "".join(f" {cell} |" if cell else " |" for cell in cells)
 
 
 def _section_lines(section: Section) -> list[str]:
@@ -83,8 +96,8 @@ def _block(schema: Schema) -> str:
         "",
         "### Kinds",
         "",
-        "| Kind | Replaces or action | Description |",
-        "|-|-|-|",
+        "| Kind | Replaces or action | Godot method | Godot signal | Description |",
+        "|-|-|-|-|-|",
     ]
     lines.extend(_kind_row(kind) for kind in schema.kinds)
     lines += ["", "### Settings sections", ""]
