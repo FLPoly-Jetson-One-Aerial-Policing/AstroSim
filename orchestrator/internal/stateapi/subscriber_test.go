@@ -658,3 +658,151 @@ func TestSubscriberSameMajorOtherSchemaHashWarnsOnceAcrossReconnects(t *testing.
 		t.Errorf("warn lines = %v, want exactly one", got)
 	}
 }
+
+// settingsLog records OnSettings calls.
+type settingsLog struct {
+	mu    sync.Mutex
+	calls []settingsCall
+}
+
+type settingsCall struct {
+	settings Settings
+	meta     Meta
+}
+
+func (l *settingsLog) record(s Settings, m Meta) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls = append(l.calls, settingsCall{s, m})
+}
+
+func (l *settingsLog) snapshot() []settingsCall {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]settingsCall(nil), l.calls...)
+}
+
+func (l *settingsLog) waitFor(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(l.snapshot()) < n && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := len(l.snapshot()); got < n {
+		t.Fatalf("OnSettings calls = %d, want at least %d", got, n)
+	}
+}
+
+func withRevision(t *testing.T, epoch string, revision int) string {
+	t.Helper()
+	out := strings.Replace(withEpoch(t, epoch), `"revision":0`, fmt.Sprintf(`"revision":%d`, revision), 1)
+	if revision != 0 && out == withEpoch(t, epoch) {
+		t.Fatal("golden snapshot has no revision to replace")
+	}
+	return out
+}
+
+func fastSubscriber(url string, log *slog.Logger, rcv *received, sl *settingsLog) *Subscriber {
+	return &Subscriber{URL: url, Handlers: rcv.handlers(), Logger: log, OnSettings: sl.record,
+		BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond}
+}
+
+func TestSubscriberOnSettingsFirstSnapshot(t *testing.T) {
+	srv, _ := compatServer(t, compact(t, "snapshot.json"))
+	log, _ := newLogger()
+	sl := &settingsLog{}
+	stop := start(t, fastSubscriber(srv.URL, log, newReceived(), sl))
+	sl.waitFor(t, 1)
+	time.Sleep(30 * time.Millisecond)
+	_ = stop()
+	calls := sl.snapshot()
+	if len(calls) != 1 || calls[0].settings != DefaultSettings() || calls[0].meta != (Meta{Revision: 0}) {
+		t.Errorf("calls = %+v, want one with the default settings at revision 0", calls)
+	}
+}
+
+func TestSubscriberOnSettingsOnReload(t *testing.T) {
+	srv, _ := compatServer(t, compact(t, "snapshot.json"), frame("reload", "5", withRevision(t, "golden-epoch", 5)))
+	log, _ := newLogger()
+	rcv, sl := newReceived(), &settingsLog{}
+	stop := start(t, fastSubscriber(srv.URL, log, rcv, sl))
+	sl.waitFor(t, 2)
+	_ = stop()
+	calls := sl.snapshot()
+	if len(calls) != 2 || calls[1].meta != (Meta{Revision: 5}) {
+		t.Errorf("calls = %+v, want the snapshot and then the reload at revision 5", calls)
+	}
+	if len(rcv.reloads) != 1 {
+		t.Errorf("reload handler calls = %d, want 1", len(rcv.reloads))
+	}
+}
+
+func TestSubscriberOnSettingsOnNewEpoch(t *testing.T) {
+	srv, _ := epochServer(t, "epoch-a", "epoch-b")
+	log, _ := newLogger()
+	rcv, sl := newReceived(), &settingsLog{}
+	stop := start(t, fastSubscriber(srv.URL, log, rcv, sl))
+	sl.waitFor(t, 2)
+	_ = stop()
+	rcv.mu.Lock()
+	defer rcv.mu.Unlock()
+	if len(rcv.reloads) != 1 {
+		t.Errorf("reload handler calls = %d, want 1 alongside OnSettings", len(rcv.reloads))
+	}
+}
+
+func TestSubscriberOnSettingsOnSameEpochRevisionChange(t *testing.T) {
+	// Connection 1: snapshot 0 and the change at revision 8. Connection 2: snapshot at 8, nothing missed.
+	// Connection 3: snapshot at 9, so one change was missed. Connection 4: snapshot at 9 again.
+	srv, n := sseServer(t, func(i int, w http.ResponseWriter, r *http.Request) {
+		switch i {
+		case 1:
+			write(w, frame("snapshot", "0", withRevision(t, "epoch-a", 0))+changeFrame(t))
+		case 2:
+			write(w, frame("snapshot", "8", withRevision(t, "epoch-a", 8)))
+		case 3:
+			write(w, frame("snapshot", "9", withRevision(t, "epoch-a", 9)))
+		default:
+			write(w, frame("snapshot", "9", withRevision(t, "epoch-a", 9)))
+			hold(r)
+		}
+		// Connections 1 to 3 end here and the subscriber reconnects; connection 4 holds.
+	})
+	log, _ := newLogger()
+	rcv, sl := newReceived(), &settingsLog{}
+	stop := start(t, fastSubscriber(srv.URL, log, rcv, sl))
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	_ = stop()
+	var revisions []uint64
+	for _, c := range sl.snapshot() {
+		revisions = append(revisions, c.meta.Revision)
+	}
+	if fmt.Sprint(revisions) != "[0 9]" {
+		t.Errorf("OnSettings revisions = %v, want [0 9]: the first snapshot and the one that missed a change", revisions)
+	}
+	rcv.mu.Lock()
+	defer rcv.mu.Unlock()
+	if len(rcv.reloads) != 0 {
+		t.Errorf("reloads = %+v, want none", rcv.reloads)
+	}
+}
+
+func TestSubscriberOnSettingsUnchangedReconnectIsQuiet(t *testing.T) {
+	srv, n := epochServer(t, "epoch-a", "epoch-a", "epoch-a")
+	log, _ := newLogger()
+	sl := &settingsLog{}
+	stop := start(t, fastSubscriber(srv.URL, log, newReceived(), sl))
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	_ = stop()
+	if calls := sl.snapshot(); len(calls) != 1 {
+		t.Errorf("OnSettings calls = %d, want 1 (the first snapshot only)", len(calls))
+	}
+}

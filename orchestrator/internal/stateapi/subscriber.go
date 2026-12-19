@@ -31,11 +31,22 @@ const (
 // every accepted change to Handlers. It runs for the life of the
 // orchestrator and reconnects whenever the stream ends, so it works while the
 // state API container is stopped or restarting.
+//
+// Handlers and OnSettings run on the stream goroutine, one call at a time, and
+// must not block: a slow callback stalls the stream until its stale timeout
+// drops it.
 type Subscriber struct {
 	// URL is the events endpoint, for example "http://127.0.0.1:8767/v1/events".
 	URL string
 	// Handlers receive the typed changes; a nil handler ignores its kind.
 	Handlers Handlers
+	// OnSettings, when set, receives the complete current settings whenever the
+	// subscriber may have missed changes: on the first snapshot of the process,
+	// on every reload, on a new epoch (after the OnStateReload handler), and on
+	// a same-epoch snapshot whose revision differs from the last one seen. An
+	// unchanged same-epoch reconnect does not call it. Meta carries the
+	// snapshot's revision.
+	OnSettings func(Settings, Meta)
 	// Logger receives the subscriber's log lines; nil means slog.Default().
 	Logger *slog.Logger
 	// Client is the HTTP client. It must not have an overall Timeout, which
@@ -111,6 +122,9 @@ type subscription struct {
 	epoch string
 	// warnedProtocol is the incompatible protocol already warned about.
 	warnedProtocol string
+	// revision is the revision of the last snapshot, reload or decoded change seen; valid once haveRevision.
+	revision     uint64
+	haveRevision bool
 	// warnedMinor is true once a same-major peer with another minor version or schema hash was logged.
 	warnedMinor bool
 	// warnedKinds holds the change kinds this build does not know that were already warned about.
@@ -224,9 +238,14 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 				"protocol", b.Protocol, "expected", Protocol, "schemaHash", b.SchemaHash, "expectedSchemaHash", SchemaHash)
 		}
 		// A server on another minor version may add or lack sections and fields.
-		if _, err := DecodeSettingsLenient(b.Settings); err != nil {
+		settings, err := DecodeSettingsLenient(b.Settings)
+		if err != nil {
 			return false, fmt.Errorf("%s event settings: %w", m.event, err)
 		}
+		meta := Meta{Revision: b.Revision}
+		// resync reports whether the subscriber may have missed changes since the last event it handled.
+		resync := !s.haveRevision || s.revision != b.Revision
+		s.revision, s.haveRevision = b.Revision, true
 		if m.event == "snapshot" {
 			s.healthy = true
 			if s.epoch != "" && s.epoch != b.Epoch {
@@ -234,15 +253,20 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 				// anything seen so far, so this is a reload, not a snapshot.
 				s.log.Info("state API restarted; treating it as a reload", "epoch", b.Epoch, "previous_epoch", s.epoch, "revision", b.Revision)
 				s.epoch = b.Epoch
-				s.Handlers.Dispatch(StateReload{}, Meta{Revision: b.Revision})
+				s.Handlers.Dispatch(StateReload{}, meta)
+				s.deliver(settings, meta)
 				return true, nil
 			}
 			s.epoch = b.Epoch
 			s.log.Debug("state API snapshot", "revision", b.Revision, "epoch", b.Epoch)
+			if resync {
+				s.deliver(settings, meta)
+			}
 			return true, nil
 		}
 		s.log.Debug("state API reload", "revision", b.Revision, "epoch", b.Epoch)
-		s.Handlers.Dispatch(StateReload{}, Meta{Revision: b.Revision})
+		s.Handlers.Dispatch(StateReload{}, meta)
+		s.deliver(settings, meta)
 		return false, nil
 	case "change":
 		var b changeBody
@@ -266,6 +290,7 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 			s.log.Warn("ignoring an invalid state API change", "kind", b.Kind, "revision", b.Revision, "err", err)
 			return false, nil
 		}
+		s.revision, s.haveRevision = b.Revision, true
 		meta := Meta{Revision: b.Revision, Source: b.Source}
 		s.log.Debug("state API change", "kind", b.Kind, "revision", b.Revision, "source", b.Source)
 		s.Handlers.Dispatch(change, meta)
@@ -303,6 +328,13 @@ func parseDigits(text string) (int, bool) {
 		n = n*10 + int(c-'0')
 	}
 	return n, true
+}
+
+// deliver hands the current settings to OnSettings, if set.
+func (s *subscription) deliver(settings Settings, meta Meta) {
+	if s.OnSettings != nil {
+		s.OnSettings(settings, meta)
+	}
 }
 
 // ProtocolMajorOf returns the major part of a "major.minor" protocol version, and false if it is malformed.
