@@ -23,6 +23,7 @@
           { "context": "display-windows", "integration_id": 15368 },
           { "context": "images (engine)", "integration_id": 15368 },
           { "context": "images (fc)", "integration_id": 15368 },
+          { "context": "images (state)", "integration_id": 15368 },
           { "context": "smoke", "integration_id": 15368 },
           { "context": "package", "integration_id": 15368 }
         ]

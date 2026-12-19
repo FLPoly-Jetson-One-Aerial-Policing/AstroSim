@@ -260,7 +260,7 @@ jobs:
 
   # Builds each image. The C++ unit tests (under ASan and UBSan) run inside the Dockerfile's
   # build stage, so a failing test fails this job, exactly as it does locally. The built
-  # image is saved for the smoke jobs. The check names are "images (engine)" and "images (fc)".
+  # image is saved for the smoke jobs. The check names are "images (engine)", "images (fc)" and "images (state)".
   images:
     needs: meta
     runs-on: ubuntu-latest
@@ -272,12 +272,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [engine, fc]
+        name: [engine, fc, state]
         include:
           - name: engine
             dockerfile: gazebo-container/Dockerfile
           - name: fc
             dockerfile: fc-container/Dockerfile
+          - name: state
+            dockerfile: stateapi-container/Dockerfile
     env:
       IMAGE: astrosim-${{ matrix.name }}
       REGISTRY_IMAGE: ${{ needs.meta.outputs.image_repository }}/astrosim-${{ matrix.name }}
@@ -362,8 +364,8 @@ jobs:
       - name: Load the images into podman
         run: |
           # A docker-saved image loads under a docker.io name; podman only finds the short
-          # names "astrosim-engine" and "astrosim-fc" under localhost/, so tag them explicitly.
-          for name in engine fc; do
+          # names "astrosim-engine", "astrosim-fc" and "astrosim-state" under localhost/, so tag them explicitly.
+          for name in engine fc state; do
             loaded="$(zstd -dc "images/astrosim-$name.tar.zst" | podman load | sed -n 's/^Loaded image[^:]*: //p' | tail -n 1)"
             [ -n "$loaded" ] || { echo "podman load printed no image name for $name" >&2; exit 1; }
             podman tag "$loaded" "localhost/astrosim-$name:latest"
@@ -400,7 +402,7 @@ jobs:
           merge-multiple: true
       - name: Load the images into docker
         run: |
-          for name in engine fc; do
+          for name in engine fc state; do
             zstd -dc "images/astrosim-$name.tar.zst" | docker load
           done
           docker images
@@ -538,7 +540,7 @@ jobs:
           PROMOTE_TAGS: ${{ needs.meta.outputs.promote_tags }}
         run: |
           read -ra tags <<<"$PROMOTE_TAGS"
-          for name in engine fc; do
+          for name in engine fc state; do
             args=()
             for tag in "${tags[@]}"; do
               args+=(--tag "$REPOSITORY/astrosim-$name:$tag")
