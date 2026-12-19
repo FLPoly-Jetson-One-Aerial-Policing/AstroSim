@@ -377,12 +377,13 @@ def _link_source(schema: Schema) -> str:
         keyword = "if" if first else "} else if"
         first = False
         message_type = f"stateapi::{kind_pascal(kind.name)}"
-        out.append(
-            f"  {keyword} (const auto* message = std::get_if<{message_type}>(&event.change)) {{"
-        )
+        # A distinct name per branch: each declaration is visible in the later else-if branches,
+        # and MSVC /W4 /WX rejects the shadowing (C4456).
+        var = f"{kind_ident(kind.name)}_message"
+        out.append(f"  {keyword} (const auto* {var} = std::get_if<{message_type}>(&event.change)) {{")
         out.append(
             f'    emit_signal("{section.name}_changed", '
-            f"{section.godot_class}::from_core(message->value), "
+            f"{section.godot_class}::from_core({var}->value), "
             "static_cast<int64_t>(event.revision), "
             "godot::String::utf8(event.source.c_str(), static_cast<int64_t>(event.source.size())));"
         )

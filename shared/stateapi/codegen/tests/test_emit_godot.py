@@ -183,3 +183,12 @@ def test_every_field_type(valid_toml: str, load_text: Callable[[str], Schema]) -
         "return static_cast<int64_t>(value_.mode);",
     ):
         assert expected in source, expected
+
+
+def test_change_branches_use_distinct_variable_names() -> None:
+    source = emit_godot(load_schema(REAL_SCHEMA), OUT)[LINK_CPP]
+    emit = source[source.index("void AstroSimStateLink::emit_change") :]
+    assert "const auto* map_set_message = std::get_if<stateapi::MapSet>" in emit
+    assert "} else if (const auto* weather_set_message = std::get_if<stateapi::WeatherSet>" in emit
+    assert "from_core(weather_set_message->value)" in emit
+    assert "const auto* message" not in emit  # one shared name shadows under MSVC /W4 /WX (C4456)
