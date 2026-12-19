@@ -20,3 +20,14 @@ def kind_ident(kind: str) -> str:
 def kind_pascal(kind: str) -> str:
     """Convert a kind name such as ``map.set`` to ``MapSet``."""
     return pascal(kind_ident(kind))
+
+
+# Whole snake words that Go style writes in capitals.
+_GO_INITIALISMS = frozenset({"id", "url", "http", "api"})
+
+
+def go_pascal(snake: str) -> str:
+    """Convert ``wind_speed_mps`` to ``WindSpeedMps`` and ``map_id`` to ``MapID`` (Go style)."""
+    return "".join(
+        part.upper() if part in _GO_INITIALISMS else part.capitalize() for part in snake.split("_")
+    )

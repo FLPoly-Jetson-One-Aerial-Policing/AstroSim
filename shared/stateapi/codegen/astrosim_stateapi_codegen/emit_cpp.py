@@ -208,7 +208,7 @@ def _validate_field(field: Field) -> list[str]:
     if field.type == "string":
         out: list[str] = []
         if field.max_len is not None:
-            message = cpp_string(f"{key}: longer than {field.max_len} characters")
+            message = cpp_string(f"{key}: longer than {field.max_len} bytes")
             out += [
                 f"if ({ref}.size() > {field.max_len}) {{",
                 f"  errors.push_back({message});",

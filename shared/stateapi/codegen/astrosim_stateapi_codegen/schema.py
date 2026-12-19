@@ -10,6 +10,17 @@ escaped metacharacters, ``.``, character classes, alternation, capturing and ``(
 and the greedy or lazy quantifiers ``* + ? {m,n}``. Rejected: backreferences, lookahead and
 lookbehind, named groups, atomic groups, possessive quantifiers, inline flags, ``\A \Z \z``,
 ``\b \B`` and ``\p{...}``.
+
+Those engines disagree on non-ASCII input, so a pattern is also limited to what they all match
+the same way: it must be pure ASCII, and it must not use ``.`` outside a character class, the
+classes ``\d \D \w \W \s \S`` or POSIX bracket classes such as ``[[:alpha:]]``. Write
+explicit ASCII ranges (``[a-z0-9_-]``) instead.
+
+``max_len`` counts UTF-8 bytes in every language (Python ``len(value.encode("utf-8"))``, C++
+``std::string::size()``, Go ``len(string)``).
+
+Names that would generate the same type identifier are rejected: two enum values of one field,
+and the section, kind and enum types (``<Section><Field>``) of the whole schema.
 """
 
 import math
@@ -20,7 +31,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
 from astrosim_stateapi_codegen.hashing import schema_hash
-from astrosim_stateapi_codegen.naming import camel, kind_ident, kind_pascal, pascal
+from astrosim_stateapi_codegen.naming import camel, go_pascal, kind_ident, kind_pascal, pascal
 
 FieldType = Literal["bool", "int", "float", "string", "enum"]
 Scalar = bool | int | float | str
@@ -183,6 +194,9 @@ def _parse_values(table: dict[str, Any], ftype: str, path: str) -> tuple[str, ..
             raise _fail(f"{where}[{index}]", "must be a lower snake_case string")
     if len(set(values)) != len(values):
         raise _fail(where, "must not repeat a value")
+    seen: dict[str, str] = {}
+    for index, item in enumerate(values):
+        _claim(seen, (pascal(item), go_pascal(item)), item, f"{where}[{index}]")
     return tuple(values)
 
 
@@ -216,8 +230,8 @@ def _check_value(value: object, field: Field, path: str) -> Scalar:
         if value not in field.values:
             raise _fail(path, f"must be one of {list(field.values)}")
         return value
-    if field.max_len is not None and len(value) > field.max_len:
-        raise _fail(path, f"must be at most max_len ({field.max_len}) characters")
+    if field.max_len is not None and len(value.encode("utf-8")) > field.max_len:
+        raise _fail(path, f"must be at most max_len ({field.max_len}) bytes")
     if field.pattern is not None and re.fullmatch(field.pattern, value) is None:
         raise _fail(path, f"must match pattern {field.pattern!r}")
     return value
@@ -225,17 +239,22 @@ def _check_value(value: object, field: Field, path: str) -> Scalar:
 
 _ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 _CLASS = re.compile(r"\[[^\]]*\]")
-_FORBIDDEN_ESCAPES = "AZzbBpPk123456789"
+_FORBIDDEN_ESCAPES = "AZzbBpPk123456789dDwWsS"
 _MIN_ANCHORED = 2
 # Checked against the pattern with escapes and character classes collapsed to one character.
 _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\((?!\?:)\?"), "must not use (? constructs other than (?:"),
+    (re.compile(r"\."), "must not use . outside a character class"),
     (re.compile(r"(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\+"), "must not use possessive quantifiers"),
 )
 
 
 def _portability_problem(pattern: str) -> str | None:
     """Return why ``pattern`` is not portable across Python, ECMAScript and RE2, or None."""
+    if not pattern.isascii():
+        return "must contain only ASCII characters"
+    if "[:" in _ESCAPE.sub("E", pattern):
+        return "must not use POSIX bracket classes"
     for match in _ESCAPE.finditer(pattern):
         if match.group(1) in _FORBIDDEN_ESCAPES:
             return f"must not use the escape {match.group(0)}"
@@ -261,13 +280,13 @@ def _parse_string_constraints(
     pattern = None
     if "pattern" in table:
         pattern = _text(table, "pattern", path)
+        problem = _portability_problem(pattern)
+        if problem is not None:
+            raise _fail(pattern_path, f"is not portable: {problem}")
         try:
             re.compile(pattern)
         except re.error as err:
             raise _fail(pattern_path, f"is not a valid regular expression ({err})") from err
-        problem = _portability_problem(pattern)
-        if problem is not None:
-            raise _fail(pattern_path, f"is not portable: {problem}")
     max_len = table.get("max_len")
     if max_len is None:
         raise _fail(len_path, "is required on string fields")
@@ -342,7 +361,9 @@ def _parse_section(name: str, raw: object, path: str) -> Section:
         if field.name in names:
             raise _fail(where, f"duplicate field name {field.name!r}")
         names.add(field.name)
-        _claim(seen, (camel(field.name), pascal(field.name)), field.name, where)
+        _claim(
+            seen, (camel(field.name), pascal(field.name), go_pascal(field.name)), field.name, where
+        )
         fields.append(field)
     return Section(name=name, description=description, fields=tuple(fields))
 
@@ -368,6 +389,31 @@ def _parse_kind(raw: object, path: str, section_names: frozenset[str]) -> Kind:
         replaces=replaces,
         action="reload" if action is not None else None,
     )
+
+
+def _check_type_names(sections: tuple[Section, ...], kinds: list[Kind]) -> None:
+    """Reject generated type names (settings, kinds, enums) that two schema items share."""
+    owners: dict[str, str] = {"Settings": "the Settings type"}
+
+    def claim(ident: str, owner: str, path: str) -> None:
+        other = owners.setdefault(ident, owner)
+        if other != owner:
+            raise _fail(path, f"{owner} and {other} both generate the type {ident!r}")
+
+    for section in sections:
+        claim(
+            f"{pascal(section.name)}Settings",
+            f"section {section.name!r}",
+            f"sections.{section.name}",
+        )
+    for index, kind in enumerate(kinds):
+        claim(kind_pascal(kind.name), f"kind {kind.name!r}", f"kinds[{index}].name")
+    for section in sections:
+        for index, field in enumerate(section.fields):
+            if field.type == "enum":
+                owner = f"field {field.name!r} of section {section.name!r}"
+                path = f"sections.{section.name}.fields[{index}].name"
+                claim(f"{pascal(section.name)}{pascal(field.name)}", owner, path)
 
 
 def _parse(raw: dict[str, Any]) -> Schema:
@@ -402,6 +448,7 @@ def _parse(raw: dict[str, Any]) -> Schema:
             f"kinds[{index}].name",
         )
         kinds.append(kind)
+    _check_type_names(sections, kinds)
     return Schema(
         protocol=protocol,
         major=major,

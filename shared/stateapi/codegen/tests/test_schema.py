@@ -323,6 +323,18 @@ def test_rejects_colliding_section_identifiers(valid_toml: str, load_text: Loade
         "^\\p{L}$",
         "^\\P{L}$",
         "^\\k<n>$",
+        "^\\d+$",  # classes whose meaning differs between Unicode and byte engines
+        "^\\D+$",
+        "^\\w+$",
+        "^\\W+$",
+        "^\\s+$",
+        "^\\S+$",
+        "^[[:alpha:]]+$",  # POSIX bracket class
+        "^[a[:digit:]]+$",
+        "^.+$",  # . matches different things per engine
+        "^a.b$",
+        "^[a-z]\u00e9$",  # non-ASCII
+        "^caf\u00e9$",
     ],
 )
 def test_rejects_non_portable_patterns(valid_toml: str, load_text: Loader, pattern: str) -> None:
@@ -340,6 +352,8 @@ def test_rejects_non_portable_patterns(valid_toml: str, load_text: Loader, patte
         ("^[+*]+$", "+*"),
         ("^a+?$", "aa"),
         ("^a\\\\$", "a\\"),
+        ("^[a-z0-9_.-]+$", "a.b"),  # . inside a class is a literal
+        ("^a\\.+$", "a.."),
     ],
 )
 def test_accepts_portable_patterns(
@@ -359,3 +373,90 @@ def test_default_must_fully_match_pattern(valid_toml: str, load_text: Loader) ->
                 'example = "campus"', 'example = "ab\\n"', 1
             )
         )
+
+
+def test_max_len_counts_utf8_bytes(valid_toml: str, load_text: Loader) -> None:
+    text = mutate(valid_toml, 'pattern = "^[a-z0-9_-]+$"\n', "")
+    text = mutate(text, "max_len = 64", "max_len = 3")
+    text = mutate(text, 'default = "default"', 'default = "ab"')
+    text = mutate(text, 'example = "campus"', 'example = "\u00e9a"')  # 3 bytes: fits
+    assert load_text(text).sections[0].fields[0].example == "\u00e9a"
+    over = mutate(text, 'example = "\u00e9a"', 'example = "\u00e9\u00e9"')  # 2 chars, 4 bytes
+    with pytest.raises(SchemaError, match=r"fields\[0\].example.*bytes"):
+        load_text(over)
+
+
+ENUM_SECTION = (
+    '\n[sections.{section}]\ndescription = "x"\n[[sections.{section}.fields]]\nname = "{field}"\n'
+    'type = "enum"\ndescription = "x"\nvalues = {values}\ndefault = "a"\nexample = "a"\n'
+)
+
+
+def with_section(valid_toml: str, section: str, field: str, values: str = '["a", "b"]') -> str:
+    block = ENUM_SECTION.format(section=section, field=field, values=values)
+    return mutate(valid_toml, "[[kinds]]", block + "\n[[kinds]]")
+
+
+def test_rejects_enum_values_with_the_same_identifier(valid_toml: str, load_text: Loader) -> None:
+    text = with_section(valid_toml, "mode", "level", '["a", "calm_1", "calm1"]')
+    with pytest.raises(SchemaError, match=r"sections.mode.fields\[0\].values\[2\]"):
+        load_text(text)
+
+
+def test_accepts_distinct_enum_values(valid_toml: str, load_text: Loader) -> None:
+    assert load_text(with_section(valid_toml, "mode", "level", '["a", "calm_1", "calm_2"]'))
+
+
+ENUM_BLOCK = (
+    '\n[[sections.{section}.fields]]\nname = "{field}"\ntype = "enum"\ndescription = "x"\n'
+    'values = ["a"]\ndefault = "a"\nexample = "a"\n'
+)
+
+
+def with_field(valid_toml: str, section: str, field: str) -> str:
+    block = ENUM_BLOCK.format(section=section, field=field)
+    return mutate(valid_toml, "[[kinds]]", block + "\n[[kinds]]")
+
+
+def test_rejects_colliding_enum_type_names(valid_toml: str, load_text: Loader) -> None:
+    # Section map, field mode_x and section map_mode, field x both generate MapModeX.
+    text = with_section(valid_toml, "map_mode", "x")
+    text = mutate(
+        text,
+        "[sections.map_mode]",
+        ENUM_BLOCK.format(section="map", field="mode_x") + "\n[sections.map_mode]",
+    )
+    with pytest.raises(SchemaError, match=r"sections\.map_mode\.fields\[0\]\.name"):
+        load_text(text)
+
+
+def test_rejects_enum_type_colliding_with_settings_type(valid_toml: str, load_text: Loader) -> None:
+    # Section map, field settings generates MapSettings, the section's own struct.
+    text = mutate(
+        valid_toml,
+        "[sections.weather]",
+        ENUM_BLOCK.format(section="map", field="settings") + "\n[sections.weather]",
+    )
+    with pytest.raises(SchemaError, match=r"sections\.map\.fields\[1\]\.name"):
+        load_text(text)
+
+
+def test_rejects_enum_type_colliding_with_kind_type(valid_toml: str, load_text: Loader) -> None:
+    # Section weather, field set generates WeatherSet, the type of the weather.set kind.
+    with pytest.raises(SchemaError, match=r"sections\.weather\.fields\[2\]\.name"):
+        load_text(with_field(valid_toml, "weather", "set"))
+
+
+def test_accepts_distinct_enum_type_names(valid_toml: str, load_text: Loader) -> None:
+    assert load_text(with_field(valid_toml, "weather", "mode"))
+
+
+def test_rejects_fields_with_the_same_go_identifier(valid_toml: str, load_text: Loader) -> None:
+    text = mutate(
+        valid_toml,
+        "[sections.weather]",
+        '[[sections.map.fields]]\nname = "i_d"\ntype = "bool"\ndescription = "x"\n'
+        "default = false\nexample = true\n\n[sections.weather]",
+    )
+    with pytest.raises(SchemaError, match=r"sections\.map\.fields\[1\]\.name"):
+        load_text(text)
