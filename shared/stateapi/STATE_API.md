@@ -56,7 +56,7 @@ A snapshot is the whole state:
 | Key | Type | Meaning |
 |-|-|-|
 | `kind` | string, required | One of the kinds in section 7 |
-| `source` | string, required | Who sent the change: 1 to 64 UTF-8 bytes. Shown to every subscriber and logged |
+| `source` | string, required | Who sent the change: 1 to 64 printable ASCII characters (0x20 to 0x7E). Shown to every subscriber and logged |
 | `baseRevision` | unsigned integer, optional | The revision the sender last saw (section 5) |
 | `payload` | object | The kind's fields. An absent `payload` counts as `{}`, which only `state.reload` accepts |
 
@@ -167,7 +167,7 @@ Wind conditions applied to the simulated world. Key `weather` in `settings`; God
 | Limit | Value | Where |
 |-|-|-|
 | Request body | 64 KiB (65536 bytes) | server: 413 |
-| `source` | 1 to 64 UTF-8 bytes | server: 400 |
+| `source` | 1 to 64 printable ASCII characters (0x20 to 0x7E) | server: 400 |
 | String field length | `max_len` UTF-8 bytes, per field | section 7 |
 | Open event streams | 16 (`max_streams`) | server: 503 |
 | Events queued per subscriber (server side) | 256, then the stream is closed | server |

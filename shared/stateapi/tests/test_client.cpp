@@ -136,6 +136,15 @@ TEST(Client, PostRejectsAnEmptySourceWithoutSending) {
   EXPECT_EQ(server.store().snapshot().revision, 0U);
 }
 
+TEST(Client, PostRejectsANonAsciiSourceWithoutSending) {
+  RunningServer server("epoch-1");
+  Client client("127.0.0.1", server.port());
+  const auto result = client.post(ChangeRequest{MapSet{}, "caf\xC3\xA9", std::nullopt});
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.error().code, ErrorCode::BadRequest);
+  EXPECT_EQ(server.store().snapshot().revision, 0U);
+}
+
 TEST(Client, PostSurfacesTheConflictRevision) {
   RunningServer server("epoch-1");
   Client client("127.0.0.1", server.port());

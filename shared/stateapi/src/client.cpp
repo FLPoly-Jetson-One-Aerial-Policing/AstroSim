@@ -115,8 +115,8 @@ Result<std::uint64_t> Client::post(const ChangeRequest& request) {
   if (const auto errors = validate(request.change); !errors.empty()) {
     return Error{ErrorCode::InvalidPayload, join(errors)};
   }
-  if (request.source.empty() || request.source.size() > kMaxSourceLength) {
-    return Error{ErrorCode::BadRequest, "source: must be a string of 1 to 64 characters"};
+  if (!is_valid_source(request.source)) {
+    return Error{ErrorCode::BadRequest, "source: must be a string of 1 to 64 printable ASCII characters"};
   }
   httplib::Client http(host_, port_);
   apply_timeouts(http, timeout_, timeout_);

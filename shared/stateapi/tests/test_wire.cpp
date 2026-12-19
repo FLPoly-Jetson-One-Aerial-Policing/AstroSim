@@ -81,6 +81,24 @@ TEST(Wire, HostileBodiesAreBadRequest) {
   }
 }
 
+TEST(Wire, SourceMustBePrintableAscii) {
+  const std::string head = R"({"kind":"state.reload","payload":{},"source":")";
+  for (const std::string& source : {std::string("a\\nb"), std::string("a\\u001bb"), std::string("caf\\u00e9"),
+                                    std::string("\\u007f"), std::string("snow\\u2603")}) {
+    SCOPED_TRACE(source);
+    const auto request = decode_request(head + source + R"("})");
+    ASSERT_FALSE(request.ok());
+    EXPECT_EQ(request.error().code, ErrorCode::BadRequest);
+  }
+  const auto printable = decode_request(head + R"( !~ godot:/root/A-b_c.d)" + R"("})");
+  EXPECT_TRUE(printable.ok());
+  EXPECT_TRUE(is_valid_source(" ~"));
+  EXPECT_FALSE(is_valid_source(""));
+  EXPECT_FALSE(is_valid_source(std::string(65, 'a')));
+  EXPECT_FALSE(is_valid_source("a\x01"));
+  EXPECT_FALSE(is_valid_source("\xC3\xA9"));
+}
+
 TEST(Wire, SourceOfExactlySixtyFourCharactersIsAccepted) {
   const auto request =
       decode_request(R"({"kind":"state.reload","payload":{},"source":")" + std::string(64, 's') + R"("})");

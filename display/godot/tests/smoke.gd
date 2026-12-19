@@ -318,13 +318,24 @@ func _check_state_live() -> bool:
 	if not _check(source.begins_with("godot:/root/LLL") and source.to_utf8_buffer().size() == 64, "long source: '%s'" % source):
 		return false
 
+	# A node name with non-ASCII characters must not produce a source the server would refuse: each such byte
+	# becomes "_".
+	link.name = "caf\u00e9\u2603"
+	map.id = "smoke-unicode"
+	if not _check(link.request_map_set(map) == 3 and await _wait_for(func(): return map_changes.size() == 3, 5000), "non-ASCII node name: %s" % [link.get_last_error()]):
+		return false
+	source = map_changes[2][2]
+	if not _check(source == "godot:/root/caf_____", "non-ASCII source: '%s'" % source):
+		return false
+	link.name = "AstroSimStateLink"
+
 	# state.reload rebroadcasts the full state to every subscriber.
 	var reload_id := link.request_state_reload()
 	if not _check(await _wait_for(func(): return reloads.size() == 1, 5000), "no state_reloaded after request_state_reload"):
 		return false
-	if not _check(reloads[0] is AstroSimSettings and reloads[0].map.id == "smoke-long", "reloaded settings"):
+	if not _check(reloads[0] is AstroSimSettings and reloads[0].map.id == "smoke-unicode", "reloaded settings"):
 		return false
-	if not _check(await _wait_for(func(): return finished.size() == 3, 5000) and finished[2] == [reload_id, true, ""], "reload request_finished: %s" % [finished]):
+	if not _check(await _wait_for(func(): return finished.size() == 4, 5000) and finished[3] == [reload_id, true, ""], "reload request_finished: %s" % [finished]):
 		return false
 
 	# A reconnect to changed settings is a resync: state_reloaded. A reconnect to unchanged ones is silent.

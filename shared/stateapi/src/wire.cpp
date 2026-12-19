@@ -83,6 +83,18 @@ Result<Event> decode_event_data(const std::string& event_name, const json& data)
 
 }  // namespace
 
+bool is_valid_source(std::string_view source) {
+  if (source.empty() || source.size() > kMaxSourceLength) {
+    return false;
+  }
+  for (const char c : source) {
+    if (c < 0x20 || c > 0x7E) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::string encode_request(const ChangeRequest& request) {
   json out = json::object();
   out["kind"] = std::string(kind_name(request.change));
@@ -116,8 +128,8 @@ Result<ChangeRequest> decode_request(std::string_view body) {
     return bad_request("kind: missing or not a string");
   }
   const std::string* source = find_string(parsed, "source");
-  if (source == nullptr || source->empty() || source->size() > kMaxSourceLength) {
-    return bad_request("source: must be a string of 1 to 64 characters");
+  if (source == nullptr || !is_valid_source(*source)) {
+    return bad_request("source: must be a string of 1 to 64 printable ASCII characters");
   }
   ChangeRequest request{StateReload{}, *source, std::nullopt};
   if (const auto base = parsed.find("baseRevision"); base != parsed.end()) {

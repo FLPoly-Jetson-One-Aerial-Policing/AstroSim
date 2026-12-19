@@ -89,7 +89,8 @@ class AstroSimStateLink : public godot::Node {
   void replace_settings(const stateapi::Snapshot& snapshot);
   void finish_connecting();
   void set_error(const std::string& message);
-  /// The `source` of a request: "godot:" and this node's path or name, at most 64 bytes.
+  /// The `source` of a request: "godot:" and this node's path or name with every non-printable-ASCII byte replaced by
+  /// '_', at most 64 bytes.
   std::string request_source() const;
   /// Report a request that failed local checks and return -1.
   int reject_request(const char* method, const std::vector<std::string>& errors);

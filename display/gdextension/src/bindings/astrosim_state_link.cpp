@@ -34,12 +34,13 @@ std::string to_std(const godot::String& text) {
   return std::string(utf8.get_data(), static_cast<std::size_t>(utf8.length()));
 }
 
-/// Cut `text` to at most `limit` bytes without splitting a UTF-8 sequence.
-std::string truncate_utf8(std::string text, std::size_t limit) {
-  if (text.size() <= limit) return text;
-  std::size_t end = limit;
-  while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U) --end;
-  text.resize(end);
+/// Make `text` a valid request source: every byte that is not printable ASCII (control characters and each byte of a
+/// multi-byte character) becomes '_', then it is cut to at most `limit` bytes. The server refuses anything else.
+std::string sanitize_source(std::string text, std::size_t limit) {
+  for (char& c : text) {
+    if (static_cast<unsigned char>(c) < 0x20U || static_cast<unsigned char>(c) > 0x7EU) c = '_';
+  }
+  if (text.size() > limit) text.resize(limit);
   return text;
 }
 
@@ -265,7 +266,7 @@ godot::Dictionary AstroSimStateLink::get_stats() const {
 
 std::string AstroSimStateLink::request_source() const {
   const godot::String where = is_inside_tree() ? godot::String(get_path()) : godot::String(get_name());
-  return truncate_utf8("godot:" + to_std(where), kMaxSourceBytes);
+  return sanitize_source("godot:" + to_std(where), kMaxSourceBytes);
 }
 
 int AstroSimStateLink::reject_request(const char* method, const std::vector<std::string>& errors) {
