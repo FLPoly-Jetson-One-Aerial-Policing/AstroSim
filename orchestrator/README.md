@@ -473,9 +473,9 @@ check also needs util-linux `script` and is skipped without it), and exits non-z
 45 s.
 
 With `ASTROSIM_SMOKE_PULL=1` it first tests the download path. That needs a release build (`ASTROSIM_BIN` pointing at
-one), because it reads the image names from `--version`. It removes those two images, starts the orchestrator
+one), because it reads the image names from `--version`. It removes those three images, starts the orchestrator
 without `--autostart`, and checks that the startup check is `downloading`, that Stop cancels it
-(`pull_cancelled`), that Start downloads again and reaches `running`, that both images are then present and that
+(`pull_cancelled`), that Start downloads again and reaches `running`, that all three images are then present and that
 the log has the `pull` markers. Everything else then runs as before. CI runs it on a runner that is logged out of the
 registry, with the images not present locally, so it sees what a new user sees. Expect it to download the images in
 full: the engine alone is about 1.6 GB.
