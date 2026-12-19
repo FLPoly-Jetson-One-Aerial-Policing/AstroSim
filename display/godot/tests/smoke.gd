@@ -19,6 +19,11 @@ func _read(name: String) -> PackedByteArray:
 	var dir := ProjectSettings.globalize_path("res://") + "../../shared/proto/testdata/"
 	return FileAccess.get_file_as_bytes(dir + name)
 
+## Kill a process we started. A failed create_process returns -1, and kill(-1) would signal every process we own.
+func _kill(pid: int) -> void:
+	if pid > 0:
+		OS.kill(pid)
+
 func _wait_for(cond: Callable, timeout_ms: int) -> bool:
 	var deadline := Time.get_ticks_msec() + timeout_ms
 	while not cond.call() and Time.get_ticks_msec() < deadline:
@@ -301,11 +306,12 @@ func _check_state_restart(host: String, port: int) -> bool:
 	link.start()
 	var ok := await _wait_for(func(): return connected == [true], 10000)
 	if ok:
-		OS.kill(pid)
+		_kill(pid)
+		pid = -1
 		ok = await _wait_for(func(): return connected == [true, false], 10000)
 	if ok:
 		pid = OS.create_process(binary, [])
 		ok = pid > 0 and await _wait_for(func(): return reloads.size() == 1 and connected == [true, false, true], 15000)
-	OS.kill(pid)
+	_kill(pid)
 	link.queue_free()
 	return _check(ok, "restart: connected %s, reloads %d, error: %s" % [connected, reloads.size(), link.get_last_error()])
