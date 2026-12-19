@@ -185,7 +185,7 @@ struct Server::Impl {
       // The snapshot and the registration are atomic with respect to broadcasts: no event is missed or repeated.
       const std::lock_guard lock(broadcast_mutex);
       if (stopping) {
-        res.status = 503;
+        set_error(res, 503, to_string(ErrorCode::Unavailable), "server is stopping");
         return;
       }
       if (subscribers.size() >= options.max_streams) {
