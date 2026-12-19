@@ -214,15 +214,17 @@ def _decode_field(section: Section, field: Field) -> list[str]:
         why = "must be one of " + ", ".join(f'"{v}"' for v in field.values)
         # The raw string is validated by Validate(); an unknown value only needs the C++ wording.
         return [
-            f"if err := decodeField(fields, {go_string(key)}, {go_string(why)}, {target}); "
-            "err != nil {",
+            f"if err := decodeField(fields, {go_string(key)}, {go_string(why)}, {target}, "
+            "lenient); err != nil {",
             "\treturn out, err",
             "}",
             f"if !out.{go_pascal(field.name)}.valid() {{",
             f"\treturn out, errors.New({go_string(key + ': ' + why)})",
             "}",
         ]
-    call = f"decodeField(fields, {go_string(key)}, {go_string(_WHY[field.type])}, {target})"
+    call = (
+        f"decodeField(fields, {go_string(key)}, {go_string(_WHY[field.type])}, {target}, lenient)"
+    )
     return [f"if err := {call}; err != nil {{", "\treturn out, err", "}"]
 
 
@@ -243,13 +245,13 @@ def _decode_section(section: Section) -> list[str]:
     name = _settings_type(section)
     keys = ", ".join(go_string(camel(f.name)) for f in section.fields)
     out = [
-        f"func decode{name}(data []byte) ({name}, error) {{",
-        f"\tvar out {name}",
+        f"func decode{name}(data []byte, lenient bool) ({name}, error) {{",
+        f"\tout := default{name}()",
         '\tfields, err := decodeObject(data, "payload")',
         "\tif err != nil {",
         "\t\treturn out, err",
         "\t}",
-        f"\tif err := rejectUnknown(fields, {keys}); err != nil {{",
+        f"\tif err := rejectUnknown(fields, lenient, {keys}); err != nil {{",
         "\t\treturn out, err",
         "\t}",
     ]
@@ -265,25 +267,65 @@ def _decode_section(section: Section) -> list[str]:
     return out
 
 
+def _default_literal(section: Section, field: Field) -> str:
+    value = field.default
+    if field.type == "bool":
+        return "true" if value else "false"
+    if field.type in ("int", "float"):
+        return _literal(field, float(value) if field.type == "float" else int(value))
+    if field.type == "enum":
+        return f"{_enum_type(section, field)}{go_pascal(str(value))}"
+    return go_string(str(value))
+
+
+def _defaults(schema: Schema) -> list[str]:
+    out: list[str] = []
+    for section in schema.sections:
+        name = _settings_type(section)
+        rows = [(f"{go_pascal(f.name)}:", f"{_default_literal(section, f)},") for f in section.fields]
+        out += [f"func default{name}() {name} {{", f"\treturn {name}{{"]
+        out.extend("\t" + line for line in _columns(rows))
+        out += ["\t}", "}\n"]
+    rows = [(f"{go_pascal(s.name)}:", f"default{_settings_type(s)}(),") for s in schema.sections]
+    out += [
+        "// DefaultSettings returns every section at its schema default.",
+        "func DefaultSettings() Settings {",
+        "\treturn Settings{",
+        *["\t" + line for line in _columns(rows)],
+        "\t}",
+        "}\n",
+    ]
+    return out
+
+
 def _decode_settings(schema: Schema) -> list[str]:
     keys = ", ".join(go_string(camel(s.name)) for s in schema.sections)
     out = [
         "// DecodeSettings strictly decodes the settings object of a snapshot: exactly one JSON",
         "// value, no unknown or missing section or field, and every constraint satisfied.",
         "func DecodeSettings(data []byte) (Settings, error) {",
-        "\tvar out Settings",
+        "\treturn decodeSettings(data, false)",
+        "}\n",
+        "// DecodeSettingsLenient decodes the settings object of a snapshot from a server that may",
+        "// be on another minor version: unknown sections and fields are ignored and missing ones",
+        "// take their schema default. Known fields are still type-checked and validated.",
+        "func DecodeSettingsLenient(data []byte) (Settings, error) {",
+        "\treturn decodeSettings(data, true)",
+        "}\n",
+        "func decodeSettings(data []byte, lenient bool) (Settings, error) {",
+        "\tout := DefaultSettings()",
         '\tfields, err := decodeObject(data, "settings")',
         "\tif err != nil {",
         "\t\treturn out, err",
         "\t}",
-        f"\tif err := rejectUnknown(fields, {keys}); err != nil {{",
+        f"\tif err := rejectUnknown(fields, lenient, {keys}); err != nil {{",
         "\t\treturn out, err",
         "\t}",
     ]
     for s in schema.sections:
         key, fn = go_string(camel(s.name)), f"decode{_settings_type(s)}"
         out += [
-            f"\tif err := decodeSection(fields, {key}, {fn}, &out.{go_pascal(s.name)}); "
+            f"\tif err := decodeSection(fields, {key}, {fn}, &out.{go_pascal(s.name)}, lenient); "
             "err != nil {",
             "\t\treturn out, err",
             "\t}",
@@ -298,6 +340,16 @@ def _decode_change(schema: Schema) -> list[str]:
         "// JSON value, no unknown or missing field, and every constraint satisfied. An unknown",
         "// kind wraps ErrUnknownKind.",
         "func DecodeChange(kind string, payload []byte) (Change, error) {",
+        "\treturn decodeChange(kind, payload, false)",
+        "}\n",
+        "// DecodeChangeLenient decodes the payload of a change event from a server that may be on",
+        "// another minor version: unknown fields are ignored and missing ones take their schema",
+        "// default. Known fields are still type-checked and validated. An unknown kind wraps",
+        "// ErrUnknownKind.",
+        "func DecodeChangeLenient(kind string, payload []byte) (Change, error) {",
+        "\treturn decodeChange(kind, payload, true)",
+        "}\n",
+        "func decodeChange(kind string, payload []byte, lenient bool) (Change, error) {",
         "\tswitch kind {",
     ]
     for k in schema.kinds:
@@ -306,7 +358,7 @@ def _decode_change(schema: Schema) -> list[str]:
         if k.replaces is not None:
             section = next(s for s in schema.sections if s.name == k.replaces)
             out += [
-                f"\t\tvalue, err := decode{_settings_type(section)}(payload)",
+                f"\t\tvalue, err := decode{_settings_type(section)}(payload, lenient)",
                 "\t\tif err != nil {",
                 "\t\t\treturn nil, err",
                 "\t\t}",
@@ -315,6 +367,9 @@ def _decode_change(schema: Schema) -> list[str]:
         else:
             message = go_string(f"{k.name} takes an empty object")
             out += [
+                "\t\tif lenient {",
+                f"\t\t\treturn {name}{{}}, nil",
+                "\t\t}",
                 '\t\tfields, err := decodeObject(payload, "payload")',
                 "\t\tif err != nil || len(fields) != 0 {",
                 f"\t\t\treturn nil, errors.New({message})",
@@ -363,7 +418,7 @@ def _handlers(schema: Schema) -> list[str]:
 
 
 _HELPERS = """\
-// ErrUnknownKind is wrapped by the error DecodeChange returns for an unregistered kind.
+// ErrUnknownKind is wrapped by the error DecodeChange and DecodeChangeLenient return for an unregistered kind.
 var ErrUnknownKind = errors.New("unknown kind")
 
 func formatFloat(v float64) string {
@@ -397,8 +452,12 @@ func decodeObject(data []byte, what string) (map[string]json.RawMessage, error) 
 	return fields, nil
 }
 
-// rejectUnknown fails on the first member (in sorted order) that is not in known.
-func rejectUnknown(fields map[string]json.RawMessage, known ...string) error {
+// rejectUnknown fails on the first member (in sorted order) that is not in known; lenient
+// ignores unknown members.
+func rejectUnknown(fields map[string]json.RawMessage, lenient bool, known ...string) error {
+	if lenient {
+		return nil
+	}
 	keys := make([]string, 0, len(fields))
 	for key := range fields {
 		keys = append(keys, key)
@@ -412,10 +471,16 @@ func rejectUnknown(fields map[string]json.RawMessage, known ...string) error {
 	return nil
 }
 
-// decodeField decodes the required member key into target; why says what a bad type should be.
-func decodeField[T any](fields map[string]json.RawMessage, key, why string, target *T) error {
+// decodeField decodes the member key into target; why says what a bad type should be. A
+// missing member is an error unless lenient, which leaves target at its default.
+func decodeField[T any](
+	fields map[string]json.RawMessage, key, why string, target *T, lenient bool,
+) error {
 	raw, ok := fields[key]
 	if !ok {
+		if lenient {
+			return nil
+		}
 		return errors.New(key + ": missing")
 	}
 	if bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, target) != nil {
@@ -424,15 +489,20 @@ func decodeField[T any](fields map[string]json.RawMessage, key, why string, targ
 	return nil
 }
 
-// decodeSection decodes the required member key with decode, prefixing its errors with the key.
+// decodeSection decodes the member key with decode, prefixing its errors with the key. A
+// missing member is an error unless lenient, which leaves target at its default.
 func decodeSection[T any](
-	fields map[string]json.RawMessage, key string, decode func([]byte) (T, error), target *T,
+	fields map[string]json.RawMessage, key string, decode func([]byte, bool) (T, error),
+	target *T, lenient bool,
 ) error {
 	raw, ok := fields[key]
 	if !ok {
+		if lenient {
+			return nil
+		}
 		return errors.New(key + ": missing")
 	}
-	value, err := decode(raw)
+	value, err := decode(raw, lenient)
 	if err != nil {
 		return errors.New(key + ": " + err.Error())
 	}
@@ -478,6 +548,7 @@ def emit_go(schema: Schema, target: Path) -> dict[Path, str]:
         out += _validate(section)
     out += _enum_methods(schema)
     out.append(_HELPERS)
+    out += _defaults(schema)
     for section in schema.sections:
         out += _decode_section(section)
     out += _decode_settings(schema) + _decode_change(schema) + _handlers(schema)

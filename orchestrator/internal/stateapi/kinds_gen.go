@@ -133,7 +133,7 @@ func (s WeatherSettings) Validate() error {
 	return joinErrors(errs)
 }
 
-// ErrUnknownKind is wrapped by the error DecodeChange returns for an unregistered kind.
+// ErrUnknownKind is wrapped by the error DecodeChange and DecodeChangeLenient return for an unregistered kind.
 var ErrUnknownKind = errors.New("unknown kind")
 
 func formatFloat(v float64) string {
@@ -167,8 +167,12 @@ func decodeObject(data []byte, what string) (map[string]json.RawMessage, error) 
 	return fields, nil
 }
 
-// rejectUnknown fails on the first member (in sorted order) that is not in known.
-func rejectUnknown(fields map[string]json.RawMessage, known ...string) error {
+// rejectUnknown fails on the first member (in sorted order) that is not in known; lenient
+// ignores unknown members.
+func rejectUnknown(fields map[string]json.RawMessage, lenient bool, known ...string) error {
+	if lenient {
+		return nil
+	}
 	keys := make([]string, 0, len(fields))
 	for key := range fields {
 		keys = append(keys, key)
@@ -182,10 +186,16 @@ func rejectUnknown(fields map[string]json.RawMessage, known ...string) error {
 	return nil
 }
 
-// decodeField decodes the required member key into target; why says what a bad type should be.
-func decodeField[T any](fields map[string]json.RawMessage, key, why string, target *T) error {
+// decodeField decodes the member key into target; why says what a bad type should be. A
+// missing member is an error unless lenient, which leaves target at its default.
+func decodeField[T any](
+	fields map[string]json.RawMessage, key, why string, target *T, lenient bool,
+) error {
 	raw, ok := fields[key]
 	if !ok {
+		if lenient {
+			return nil
+		}
 		return errors.New(key + ": missing")
 	}
 	if bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, target) != nil {
@@ -194,15 +204,20 @@ func decodeField[T any](fields map[string]json.RawMessage, key, why string, targ
 	return nil
 }
 
-// decodeSection decodes the required member key with decode, prefixing its errors with the key.
+// decodeSection decodes the member key with decode, prefixing its errors with the key. A
+// missing member is an error unless lenient, which leaves target at its default.
 func decodeSection[T any](
-	fields map[string]json.RawMessage, key string, decode func([]byte) (T, error), target *T,
+	fields map[string]json.RawMessage, key string, decode func([]byte, bool) (T, error),
+	target *T, lenient bool,
 ) error {
 	raw, ok := fields[key]
 	if !ok {
+		if lenient {
+			return nil
+		}
 		return errors.New(key + ": missing")
 	}
-	value, err := decode(raw)
+	value, err := decode(raw, lenient)
 	if err != nil {
 		return errors.New(key + ": " + err.Error())
 	}
@@ -210,16 +225,38 @@ func decodeSection[T any](
 	return nil
 }
 
-func decodeMapSettings(data []byte) (MapSettings, error) {
-	var out MapSettings
+func defaultMapSettings() MapSettings {
+	return MapSettings{
+		ID: "default",
+	}
+}
+
+func defaultWeatherSettings() WeatherSettings {
+	return WeatherSettings{
+		WindSpeedMps: 0.0,
+		WindFromDeg:  0.0,
+		GustSpeedMps: 0.0,
+	}
+}
+
+// DefaultSettings returns every section at its schema default.
+func DefaultSettings() Settings {
+	return Settings{
+		Map:     defaultMapSettings(),
+		Weather: defaultWeatherSettings(),
+	}
+}
+
+func decodeMapSettings(data []byte, lenient bool) (MapSettings, error) {
+	out := defaultMapSettings()
 	fields, err := decodeObject(data, "payload")
 	if err != nil {
 		return out, err
 	}
-	if err := rejectUnknown(fields, "id"); err != nil {
+	if err := rejectUnknown(fields, lenient, "id"); err != nil {
 		return out, err
 	}
-	if err := decodeField(fields, "id", "must be a string", &out.ID); err != nil {
+	if err := decodeField(fields, "id", "must be a string", &out.ID, lenient); err != nil {
 		return out, err
 	}
 	if err := out.Validate(); err != nil {
@@ -228,22 +265,22 @@ func decodeMapSettings(data []byte) (MapSettings, error) {
 	return out, nil
 }
 
-func decodeWeatherSettings(data []byte) (WeatherSettings, error) {
-	var out WeatherSettings
+func decodeWeatherSettings(data []byte, lenient bool) (WeatherSettings, error) {
+	out := defaultWeatherSettings()
 	fields, err := decodeObject(data, "payload")
 	if err != nil {
 		return out, err
 	}
-	if err := rejectUnknown(fields, "windSpeedMps", "windFromDeg", "gustSpeedMps"); err != nil {
+	if err := rejectUnknown(fields, lenient, "windSpeedMps", "windFromDeg", "gustSpeedMps"); err != nil {
 		return out, err
 	}
-	if err := decodeField(fields, "windSpeedMps", "must be a number", &out.WindSpeedMps); err != nil {
+	if err := decodeField(fields, "windSpeedMps", "must be a number", &out.WindSpeedMps, lenient); err != nil {
 		return out, err
 	}
-	if err := decodeField(fields, "windFromDeg", "must be a number", &out.WindFromDeg); err != nil {
+	if err := decodeField(fields, "windFromDeg", "must be a number", &out.WindFromDeg, lenient); err != nil {
 		return out, err
 	}
-	if err := decodeField(fields, "gustSpeedMps", "must be a number", &out.GustSpeedMps); err != nil {
+	if err := decodeField(fields, "gustSpeedMps", "must be a number", &out.GustSpeedMps, lenient); err != nil {
 		return out, err
 	}
 	if err := out.Validate(); err != nil {
@@ -255,18 +292,29 @@ func decodeWeatherSettings(data []byte) (WeatherSettings, error) {
 // DecodeSettings strictly decodes the settings object of a snapshot: exactly one JSON
 // value, no unknown or missing section or field, and every constraint satisfied.
 func DecodeSettings(data []byte) (Settings, error) {
-	var out Settings
+	return decodeSettings(data, false)
+}
+
+// DecodeSettingsLenient decodes the settings object of a snapshot from a server that may
+// be on another minor version: unknown sections and fields are ignored and missing ones
+// take their schema default. Known fields are still type-checked and validated.
+func DecodeSettingsLenient(data []byte) (Settings, error) {
+	return decodeSettings(data, true)
+}
+
+func decodeSettings(data []byte, lenient bool) (Settings, error) {
+	out := DefaultSettings()
 	fields, err := decodeObject(data, "settings")
 	if err != nil {
 		return out, err
 	}
-	if err := rejectUnknown(fields, "map", "weather"); err != nil {
+	if err := rejectUnknown(fields, lenient, "map", "weather"); err != nil {
 		return out, err
 	}
-	if err := decodeSection(fields, "map", decodeMapSettings, &out.Map); err != nil {
+	if err := decodeSection(fields, "map", decodeMapSettings, &out.Map, lenient); err != nil {
 		return out, err
 	}
-	if err := decodeSection(fields, "weather", decodeWeatherSettings, &out.Weather); err != nil {
+	if err := decodeSection(fields, "weather", decodeWeatherSettings, &out.Weather, lenient); err != nil {
 		return out, err
 	}
 	return out, nil
@@ -276,21 +324,36 @@ func DecodeSettings(data []byte) (Settings, error) {
 // JSON value, no unknown or missing field, and every constraint satisfied. An unknown
 // kind wraps ErrUnknownKind.
 func DecodeChange(kind string, payload []byte) (Change, error) {
+	return decodeChange(kind, payload, false)
+}
+
+// DecodeChangeLenient decodes the payload of a change event from a server that may be on
+// another minor version: unknown fields are ignored and missing ones take their schema
+// default. Known fields are still type-checked and validated. An unknown kind wraps
+// ErrUnknownKind.
+func DecodeChangeLenient(kind string, payload []byte) (Change, error) {
+	return decodeChange(kind, payload, true)
+}
+
+func decodeChange(kind string, payload []byte, lenient bool) (Change, error) {
 	switch kind {
 	case "map.set":
-		value, err := decodeMapSettings(payload)
+		value, err := decodeMapSettings(payload, lenient)
 		if err != nil {
 			return nil, err
 		}
 		return MapSet{Value: value}, nil
 	case "state.reload":
+		if lenient {
+			return StateReload{}, nil
+		}
 		fields, err := decodeObject(payload, "payload")
 		if err != nil || len(fields) != 0 {
 			return nil, errors.New("state.reload takes an empty object")
 		}
 		return StateReload{}, nil
 	case "weather.set":
-		value, err := decodeWeatherSettings(payload)
+		value, err := decodeWeatherSettings(payload, lenient)
 		if err != nil {
 			return nil, err
 		}

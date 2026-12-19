@@ -86,9 +86,8 @@ func TestDecodeSettingsGoldenSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only the sections this test knows by name: the guide adds sections without editing it.
-	if settings.Map != (MapSettings{ID: "default"}) || settings.Weather != (WeatherSettings{}) {
-		t.Errorf("settings = %#v, want the defaults", settings)
+	if settings != DefaultSettings() {
+		t.Errorf("settings = %#v, want the defaults %#v", settings, DefaultSettings())
 	}
 	out, err := json.Marshal(settings)
 	if err != nil {
@@ -274,5 +273,89 @@ func TestDispatch(t *testing.T) {
 	}
 	if handlers.Dispatch(nil, meta) {
 		t.Error("a nil change must report false")
+	}
+}
+
+func TestDecodeSettingsLenientIgnoresWhatItDoesNotKnow(t *testing.T) {
+	settings := goldenSettings(t)
+	settings["future"] = map[string]any{"a": 1}
+	settings["weather"].(map[string]any)["futureField"] = 3
+	settings["weather"].(map[string]any)["windSpeedMps"] = 7.5
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeSettings(data); err == nil {
+		t.Error("strict decoding accepted unknown members")
+	}
+	got, err := DecodeSettingsLenient(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Weather.WindSpeedMps != 7.5 {
+		t.Errorf("windSpeedMps = %v, want 7.5", got.Weather.WindSpeedMps)
+	}
+}
+
+func TestDecodeSettingsLenientDefaultsWhatIsMissing(t *testing.T) {
+	settings := goldenSettings(t)
+	delete(settings, "weather")
+	delete(settings["map"].(map[string]any), "id")
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeSettings(data); err == nil {
+		t.Error("strict decoding accepted a missing section")
+	}
+	got, err := DecodeSettingsLenient(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != DefaultSettings() {
+		t.Errorf("settings = %#v, want %#v", got, DefaultSettings())
+	}
+}
+
+func TestDecodeSettingsLenientStillChecksKnownFields(t *testing.T) {
+	for name, data := range map[string]string{
+		"wrong type":   `{"weather":{"windSpeedMps":"fast"}}`,
+		"out of range": `{"weather":{"windSpeedMps":99}}`,
+		"not object":   `{"map":1}`,
+		"trailing":     `{} {}`,
+		"settings":     `[]`,
+	} {
+		if _, err := DecodeSettingsLenient([]byte(data)); err == nil {
+			t.Errorf("%s: lenient decoding accepted %s", name, data)
+		}
+	}
+}
+
+func TestDecodeChangeLenient(t *testing.T) {
+	got, err := DecodeChangeLenient("map.set", []byte(`{"id":"campus","futureField":true}`))
+	if err != nil || got.(MapSet).Value.ID != "campus" {
+		t.Errorf("extra field: %#v, %v", got, err)
+	}
+	got, err = DecodeChangeLenient("weather.set", []byte(`{"windSpeedMps":5}`))
+	if err != nil || got.(WeatherSet).Value != (WeatherSettings{WindSpeedMps: 5}) {
+		t.Errorf("missing fields: %#v, %v", got, err)
+	}
+	if got, err = DecodeChangeLenient("state.reload", []byte(`{"x":1}`)); err != nil || got != (StateReload{}) {
+		t.Errorf("reload with a member: %#v, %v", got, err)
+	}
+	if _, err := DecodeChangeLenient("weather.set", []byte(`{"windSpeedMps":99}`)); err == nil {
+		t.Error("an out-of-range value was accepted")
+	}
+	if _, err := DecodeChangeLenient("future.set", []byte(`{}`)); !errors.Is(err, ErrUnknownKind) {
+		t.Errorf("unknown kind error = %v, want ErrUnknownKind", err)
+	}
+}
+
+func TestDefaultSettingsAreValid(t *testing.T) {
+	if err := DefaultSettings().Map.Validate(); err != nil {
+		t.Error(err)
+	}
+	if err := DefaultSettings().Weather.Validate(); err != nil {
+		t.Error(err)
 	}
 }

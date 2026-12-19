@@ -208,3 +208,18 @@ def test_output_compiles_and_is_gofmt_clean(
         capture_output=True,
         text=True,
     )
+
+
+def test_lenient_decoders_and_defaults() -> None:
+    source = next(iter(emit_go(load_schema(REAL_SCHEMA), pathlib.Path("k.go")).values()))
+    for expected in (
+        "func DecodeSettingsLenient(data []byte) (Settings, error) {",
+        "func DecodeChangeLenient(kind string, payload []byte) (Change, error) {",
+        "func DefaultSettings() Settings {",
+        'ID: "default",',
+        "func decodeMapSettings(data []byte, lenient bool) (MapSettings, error) {",
+        "func defaultWeatherSettings() WeatherSettings {",
+        "if err := rejectUnknown(fields, lenient,",
+        "if lenient {\n\t\t\treturn StateReload{}, nil",
+    ):
+        assert expected in source, expected
