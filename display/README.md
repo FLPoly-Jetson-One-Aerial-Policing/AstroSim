@@ -1,0 +1,211 @@
+# AstroSim Godot display bridge
+
+An addon that connects a Godot 4.5 project to the AstroSim simulator. It gives your project the aircraft's position, orientation, velocities and motor speeds (from the physics engine) and the flight computer's avionics: attitude, altitude, speeds, flight mode, GPS, battery and warnings. You add a node, and the aircraft moves. You do not need to know how the simulator works inside.
+
+The addon is read-only: it listens to the simulator and never controls the aircraft.
+
+## Install
+
+1. Download the `astrosim-godot-addon` zip. For now it is an artifact of the `display-package` job in the CI pipeline; releases will carry it later.
+2. Unzip it into your Godot project, so that you have `res://addons/astrosim/astrosim.gdextension` and a `bin/` folder next to it.
+3. Restart the Godot editor.
+
+Supported: Linux x86_64, Windows x86_64, Godot 4.5 or newer.
+
+## Quick start A: one node, no code
+
+1. Start the simulator (see [Starting the simulator](../README.md#starting-the-simulator)).
+2. Add an `AstroSimEngineLink` node to your scene.
+3. Add an `AstroSimAircraft` node and set its `link` property to the `AstroSimEngineLink`.
+4. Make your aircraft model a child of `AstroSimAircraft`. The model's nose must face -Z, which is Godot's forward direction.
+
+Run the game. The model now moves and turns with the simulated aircraft.
+
+## Quick start B: use the signals
+
+```gdscript
+extends Node3D
+
+@onready var engine: AstroSimEngineLink = $AstroSimEngineLink
+@onready var fc: AstroSimFcLink = $AstroSimFcLink
+
+func _ready() -> void:
+    engine.state_received.connect(_on_state)
+    engine.connection_changed.connect(_on_engine_connection)
+    fc.telemetry_received.connect(_on_telemetry)
+
+func _on_state(state: AstroSimState) -> void:
+    $Aircraft.transform = state.transform
+    print("speed: ", state.linear_velocity.length(), " m/s")
+
+func _on_engine_connection(connected: bool) -> void:
+    print("engine connected: ", connected)
+
+func _on_telemetry(t: AstroSimFcTelemetry) -> void:
+    print("altitude: ", t.alt_agl_m, " m, mode: ", t.mode_name)
+    if t.sensors_synthesized or t.pilot_spoofed:
+        $TestDataLabel.show()
+```
+
+## Units and axes
+
+- Distances are metres, times are seconds, angles are radians. The exceptions are the flight computer's angles (`roll_deg`, `pitch_deg`, `heading_deg`, `course_deg`), which are in degrees.
+- World axes are Godot's: +X is East, +Y is Up and -Z is North.
+- The aircraft's nose is its node's -Z axis.
+
+## Reference
+
+### AstroSimEngineLink (Node)
+
+Receives the aircraft's physical state from the physics engine.
+
+| Property | Default | Meaning |
+|-|-|-|
+| `host` | `"127.0.0.1"` | Address of the simulator |
+| `port` | `8765` | Port of the physics engine |
+| `autostart` | `true` | Connect when the node enters the scene |
+| `poll_mode` | `PROCESS` | When incoming data is handled: `PROCESS` (every frame), `PHYSICS` (every physics tick) or `MANUAL` (only when you call `poll()`) |
+| `stale_timeout` | `1.0` | Seconds without data before the link counts as disconnected |
+
+| Signal | Meaning |
+|-|-|
+| `state_received(state: AstroSimState)` | New data arrived. Emitted at most once per frame, with the latest state only |
+| `connection_changed(connected: bool)` | The link to the engine came up or went down |
+
+| Method | Meaning |
+|-|-|
+| `start()` / `stop()` | Start or stop connecting |
+| `poll()` | Handle incoming data now (for `MANUAL` mode) |
+| `is_running()` | True after `start()` and before `stop()` |
+| `is_connected_to_engine()` | True while data is arriving |
+| `get_latest_state()` | The most recent `AstroSimState` |
+| `get_latest_state_age()` | Seconds since the latest state arrived |
+| `get_stats() -> Dictionary` | Counters for troubleshooting, see Troubleshooting below |
+
+### AstroSimState
+
+One snapshot of the aircraft.
+
+| Property | Meaning |
+|-|-|
+| `transform` | Position and orientation as a `Transform3D` |
+| `position` | Position in metres |
+| `basis` | Orientation as a `Basis` |
+| `quaternion` | Orientation as a `Quaternion` |
+| `linear_velocity` | Velocity in m/s, in world axes |
+| `angular_velocity` | Turn rate in rad/s, in world axes |
+| `angular_velocity_local` | Turn rate in rad/s, in the aircraft's own axes |
+| `motor_speeds` | `PackedFloat32Array` of 8 motor speeds in rad/s |
+| `sim_time` | Simulation time in seconds |
+| `seq` | Counter that goes up with each update |
+| `echo_seq` | Counter of the last flight computer command the engine applied |
+| `engine_ok` | The physics data is fresh |
+| `control_active` | A flight computer is flying the aircraft |
+| `deadman_tripped` | The motors were cut because the flight computer stopped sending commands |
+
+`AstroSimState.decode(bytes)` is a static function that builds a state from a raw packet. It is for advanced or offline use; normally you receive states from the link.
+
+### AstroSimAircraft (Node3D)
+
+Moves itself, and so its child nodes, to the aircraft's position and orientation.
+
+| Property | Default | Meaning |
+|-|-|-|
+| `link` | none | The `AstroSimEngineLink` to follow |
+| `extrapolate` | `true` | Predict the position between updates from the velocity, so motion looks smooth instead of stepping at the network update rate |
+| `max_extrapolation` | `0.05` | Longest time in seconds to predict ahead |
+| `apply_rotation` | `true` | Also turn the node; turn off to move it only |
+
+### AstroSimFcLink (Node)
+
+Receives the flight computer's avionics. It works like `AstroSimEngineLink`.
+
+| Property | Default | Meaning |
+|-|-|-|
+| `host` | `"127.0.0.1"` | Address of the simulator |
+| `port` | `8766` | Port of the flight computer |
+| `autostart` | `true` | Connect when the node enters the scene |
+| `poll_mode` | `PROCESS` | Same options as `AstroSimEngineLink` |
+| `stale_timeout` | `1.0` | Seconds without data before the link counts as disconnected |
+
+| Signal | Meaning |
+|-|-|
+| `telemetry_received(telemetry: AstroSimFcTelemetry)` | New avionics data arrived |
+| `connection_changed(connected: bool)` | The link to the flight computer came up or went down |
+
+Methods: `start()`, `stop()`, `poll()`, `is_running()`, `is_connected_to_fc()`, `get_latest_telemetry()` and `get_stats()`, which work as on `AstroSimEngineLink`.
+
+### AstroSimFcTelemetry
+
+The flight computer's own view of the aircraft: its estimates and state, not the physics engine's truth.
+
+| Property | Meaning |
+|-|-|
+| `connected` | The flight computer is alive and talking |
+| `armed` | The motors are armed |
+| `mode_refused` | The requested flight mode was not entered (for example GPS hold without a fix); `mode` shows the mode actually active |
+| `mode` | Active flight mode: `MODE_GPS_HOLD` or `MODE_NO_GPS_HOLD` |
+| `mode_name` | The mode as text |
+| `gps_fix` | `GPS_NO_FIX`, `GPS_2D_FIX` or `GPS_3D_FIX` |
+| `gps_sats` | Satellites used |
+| `roll_deg` | Roll in degrees, right wing down is positive |
+| `pitch_deg` | Pitch in degrees, nose up is positive |
+| `heading_deg` | Direction the nose points, degrees clockwise from true north, 0 to 360 |
+| `course_deg` | Direction of travel over the ground, degrees clockwise from true north, 0 to 360 |
+| `alt_msl_m` | Altitude above mean sea level, metres |
+| `alt_agl_m` | Altitude above ground, metres |
+| `vspeed_mps` | Vertical speed in m/s, up is positive |
+| `ground_speed_mps` | Ground speed in m/s |
+| `battery_pct` | Battery remaining in percent (placeholder until there is a battery model) |
+| `battery_v` | Battery voltage (placeholder until there is a battery model) |
+| `motors` | Commanded motor outputs, 8 values from 0 to 1 |
+| `time_s` | Simulation time in seconds |
+| `seq` | Counter that goes up with each update |
+| `sensors_synthesized` | TEMPORARY: the sensor data is computed from the engine's true state, not from a sensor model |
+| `pilot_spoofed` | TEMPORARY: the pilot's controls are a script, not a real pilot |
+| `warn_gps_lost` | Warning: GPS lost or unusable |
+| `warn_ekf_unhealthy` | Warning: the state estimator is not healthy |
+| `warn_pilot_lost` | Warning: pilot input lost |
+| `warn_low_battery` | Warning: battery low |
+| `warn_motor_failure` | Warning: a motor failure was detected |
+
+While `sensors_synthesized` or `pilot_spoofed` is set, the display should show an on-screen indicator that the data is not real. The rule is in [FC_TELEMETRY.md](../shared/proto/FC_TELEMETRY.md).
+
+## Several displays
+
+The addon only listens, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default).
+
+## Troubleshooting
+
+Nothing happens in the editor, by design: the links only run while the game runs.
+
+If the game runs but the aircraft does not move:
+
+- The simulator must be running and show **Ready** on the dashboard. See [Starting the simulator](../README.md#starting-the-simulator).
+- UDP ports 8765 (physics engine) and 8766 (flight computer) must be reachable. The orchestrator publishes them on `127.0.0.1` by default, so a display on the same computer works as is. For a display on another machine, start the orchestrator with `--publish-addr` set to an address that machine can reach, then set `host` on the links; see [orchestrator/README.md](../orchestrator/README.md).
+- Check your firewall allows UDP on those ports.
+- Call `get_stats()` on a link and look at the values:
+
+| Key | Meaning and what to look for |
+|-|-|
+| `received` | Packets that arrived. Stays at 0: nothing reaches you, so check the points above |
+| `accepted` | Packets used. Should rise steadily |
+| `dropped_duplicate` | Packets seen twice. A few are harmless |
+| `dropped_stale` | Packets that arrived out of order and were ignored. A few are harmless |
+| `wrong_type` | Readable packets that are not meant for a display. Should stay at 0 |
+| `resyncs` | Times the stream restarted, for example after a simulator restart |
+| `subscribes_sent` | Registration requests sent to the simulator. Rises while no data comes back |
+| `decode_errors` | Packets that could not be read, by reason. `bad_magic` usually means the `port` is wrong (for example the engine port on the flight computer link); `bad_version` means the addon and simulator versions differ |
+| `dropped_non_finite` | Packets with invalid numbers (NaN or infinity) that were not passed on. Should stay at 0 |
+| `last_rx_s` | Seconds since the last packet was used, -1 if none yet |
+| `connected` | Whether the link currently counts as connected |
+
+## For maintainers
+
+- `gdextension/src/core` holds the Godot-free logic and its GoogleTest tests.
+- `gdextension/src/bindings` holds the godot-cpp wrappers that expose it to Godot.
+- `godot/` holds the addon files, a demo project and a headless smoke test.
+
+Build with the CMake presets, for example `cmake --preset linux-debug`, then `cmake --build --preset linux-debug`, then `cmake --install display/gdextension/build/linux-debug`. The core tests have their own preset (`linux-test`). Preset names may change; run `cmake --list-presets` in `display/gdextension` for the current ones.
+
+The conversion from the simulator's coordinates to Godot's is specified in [PROTOCOL.md](../shared/proto/PROTOCOL.md) section 5.2.

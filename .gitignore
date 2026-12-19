@@ -4,3 +4,7 @@
 **/*.txt
 /astrosim
 !**/CMakeLists.txt
+
+# Godot display project
+display/godot/.godot/
+display/godot/addons/astrosim/bin/

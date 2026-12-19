@@ -9,7 +9,7 @@ Nothing here applies itself. A repository admin applies them once (see
 |-|-|-|-|
 | `main-must-PR.json` | `main-must-PR` | **Updated**, id `26548048` | Changes to `main` go through a pull request: 2 approvals (one from a code owner), stale approvals dismissed on a new push, the last pusher cannot be the approver, conversations resolved, merge commits only |
 | `main-no-force.json` | `main-no-force` | **Unchanged**, id `26548047` | `main` cannot be deleted or force-pushed |
-| `main-ci-green.json` | `main-ci-green` | **New** | `lint`, `orchestrator`, `orchestrator-windows`, `images (engine)`, `images (fc)`, `smoke` and `package` must pass, and the branch must be up to date with `main` |
+| `main-ci-green.json` | `main-ci-green` | **New** | `lint`, `orchestrator`, `orchestrator-windows`, `display`, `display-windows`, `images (engine)`, `images (fc)`, `smoke` and `package` must pass, and the branch must be up to date with `main` |
 | `release-tags.json` | `release-tags` | **New** | `v*` tags cannot be deleted or moved. The `nightly` tag is not covered, so CI can move it |
 
 The repository admin role can bypass `main-must-PR` and `main-ci-green` (for emergencies, or

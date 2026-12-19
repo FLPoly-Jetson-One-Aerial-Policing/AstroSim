@@ -1,6 +1,6 @@
 # AstroSim Engine Protocol v1
 
-Normative wire specification between the AstroSim physics engine (gateway) and its clients (flight computer, displays such as Unity). Reference implementation: `include/astrosim/proto/`, `src/wire.cpp`.
+Normative wire specification between the AstroSim physics engine (gateway) and its clients (flight computer, displays such as the Godot display in `display/`). Reference implementation: `include/astrosim/proto/`, `src/wire.cpp`.
 
 Key words MUST / SHOULD are used as in RFC 2119.
 
@@ -96,7 +96,11 @@ Header only, no payload. Registers the sender's endpoint (IP, port) as a State s
 - `vel` is world-frame; `ang_vel` is body-frame.
 - SI units: metres, seconds, radians.
 
-## 5. Converting to Unity (left-handed, Y-up)
+## 5. Converting to a display engine
+
+The engine always sends ENU/FLU. Conversion is the display's responsibility.
+
+### 5.1 Unity (left-handed, Y-up)
 
 Unity axes: X = right, Y = up, Z = forward. With East -> X, Up -> Y, North -> Z.
 
@@ -128,6 +132,43 @@ Sanity checks:
 | body forward = North | (0,0,h,h) | (0,0,0,1) identity, forward -> +Z (North) |
 
 Body angular velocity (FLU) in the Unity object's local frame, as an axis-angle rate vector: `(ωy, -ωz, -ωx)` (Unity's rotation sense is left-handed, hence the sign changes). Motor speeds are scalars and need no conversion. Conversion is the display's responsibility; the engine always sends ENU/FLU.
+
+### 5.2 Godot (right-handed, Y-up, -Z forward)
+
+Godot world axes: X = East, Y = Up, Z = South (-North).
+
+World vectors (`pos`, `vel`):
+
+```
+godot.x =  enu.x   // East
+godot.y =  enu.z   // Up
+godot.z = -enu.y   // South
+```
+
+This is a proper rotation (-90 degrees about X), not a reflection, so unlike Unity there are no extra sign tricks. A Node3D's local axes are X = right, Y = up, -Z = forward, so body FLU maps to node-local axes as `(f, l, u) -> (-l, u, -f)`.
+
+For a quaternion `q = (x, y, z, w)` that rotates a body frame into ENU, the rotation of the Node3D is:
+
+```
+h = sqrt(0.5)
+godot.q.x = h * ( x - y)
+godot.q.y = h * ( z - w)
+godot.q.z = h * (-x - y)
+godot.q.w = h * ( w + z)
+```
+
+Derivation: `q_godot = q_w * q * conj(q_b)`, where `q_w = (-h, 0, 0, h)` is the world map (-90 degrees about X) and `q_b = (-1/2, 1/2, 1/2, 1/2)` is the body map (a 120 degree turn about (-1, 1, 1)/sqrt(3)). Both are proper rotations.
+
+Sanity checks:
+
+| ENU orientation | q (x,y,z,w) | Godot q |
+|-|-|-|
+| body forward = East (identity) | (0,0,0,1) | (0, -h, 0, h) = -90 deg about Y, local -Z -> +X (East) |
+| body forward = North | (0,0,h,h) | (0,0,0,1) identity, local -Z -> -Z (North) |
+
+Body angular velocity (FLU) in the node's local axes: `(-ωy, ωz, -ωx)`. The world-frame value is the node's basis times this local vector. Motor speeds are scalars and need no conversion.
+
+The reference Godot client is in `display/` (the AstroSim GDExtension); it performs this conversion.
 
 ## 6. Semantics
 
