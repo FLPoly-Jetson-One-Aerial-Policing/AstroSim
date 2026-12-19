@@ -218,22 +218,23 @@ def _validate_field(field: Field) -> list[str]:
         return checks
     if field.type == "string":
         out: list[str] = []
-        if field.max_len is not None:
-            message = cpp_string(f"{key}: longer than {field.max_len} bytes")
-            out += [
-                f"if ({ref}.size() > {field.max_len}) {{",
-                f"  errors.push_back({message});",
-                "}",
-            ]
+        pattern: list[str] = []
         if field.pattern is not None:
             message = cpp_string(f"{key}: does not match the pattern {field.pattern}")
-            out += ["{", f"  static const std::regex kPattern({cpp_string(field.pattern)});"]
-            out += [
+            pattern = ["{", f"  static const std::regex kPattern({cpp_string(field.pattern)});"]
+            pattern += [
                 f"  if (!std::regex_match({ref}, kPattern)) {{",
                 f"    errors.push_back({message});",
+                "  }",
+                "}",
             ]
-            out += ["  }", "}"]
-        return out
+        if field.max_len is not None:
+            message = cpp_string(f"{key}: longer than {field.max_len} bytes")
+            out += [f"if ({ref}.size() > {field.max_len}) {{", f"  errors.push_back({message});"]
+            # A too-long value is not matched: std::regex recurses deeply on long input (MSVC).
+            out += ["} else {", *_indent(pattern, 1), "}"] if pattern else ["}"]
+            return out
+        return pattern
     if field.type == "enum":
         message = cpp_string(f"{key}: not a valid value")
         return [f"if (to_string({ref}).empty()) {{", f"  errors.push_back({message});", "}"]

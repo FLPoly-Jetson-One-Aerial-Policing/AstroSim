@@ -172,14 +172,21 @@ def _validate_field(section: Section, field: Field) -> list[str]:
         return checks
     if field.type == "string":
         out: list[str] = []
-        if field.max_len is not None:
-            message = go_string(f"{key}: longer than {field.max_len} bytes")
-            out += [f"if len({ref}) > {field.max_len} {{", f"\terrs = append(errs, {message})", "}"]
+        pattern: list[str] = []
         if field.pattern is not None:
             message = go_string(f"{key}: does not match the pattern {field.pattern}")
-            out += [f"if !{_pattern_var(section, field)}.MatchString({ref}) {{"]
-            out += [f"\terrs = append(errs, {message})", "}"]
-        return out
+            pattern = [f"if !{_pattern_var(section, field)}.MatchString({ref}) {{"]
+            pattern += [f"\terrs = append(errs, {message})", "}"]
+        if field.max_len is not None:
+            message = go_string(f"{key}: longer than {field.max_len} bytes")
+            out += [f"if len({ref}) > {field.max_len} {{", f"\terrs = append(errs, {message})"]
+            # A too-long value is not matched, like the C++ validation.
+            if pattern:
+                out += ["} else " + pattern[0], *pattern[1:]]
+            else:
+                out.append("}")
+            return out
+        return pattern
     if field.type == "enum":
         name = _enum_type(section, field)
         members = ", ".join(f"{name}{go_pascal(v)}" for v in field.values)

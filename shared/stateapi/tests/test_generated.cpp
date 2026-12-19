@@ -60,6 +60,14 @@ TEST(Generated, ValidateRejectsBadMapIds) {
   EXPECT_TRUE(validate(map).empty());
 }
 
+TEST(Generated, ATooLongStringIsNotMatchedAgainstThePattern) {
+  MapSettings map;
+  map.id = std::string(65, 'A');  // breaks the pattern, too, but only the length is reported
+  const auto errors = validate(map);
+  ASSERT_EQ(errors.size(), 1U);
+  EXPECT_NE(errors[0].find("longer than 64"), std::string::npos) << errors[0];
+}
+
 TEST(Generated, EveryGoldenRequestDecodesAndReencodes) {
   for (const char* name : {"request.map.set.json", "request.weather.set.json", "request.state.reload.json"}) {
     SCOPED_TRACE(name);

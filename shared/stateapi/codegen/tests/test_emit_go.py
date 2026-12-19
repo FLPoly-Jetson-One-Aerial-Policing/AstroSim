@@ -223,3 +223,8 @@ def test_lenient_decoders_and_defaults() -> None:
         "if lenient {\n\t\t\treturn StateReload{}, nil",
     ):
         assert expected in source, expected
+
+
+def test_pattern_is_skipped_when_the_string_is_too_long() -> None:
+    source = next(iter(emit_go(load_schema(REAL_SCHEMA), pathlib.Path("k.go")).values()))
+    assert "} else if !patternMapID.MatchString(s.ID) {" in source

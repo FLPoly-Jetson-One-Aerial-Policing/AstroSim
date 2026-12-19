@@ -149,3 +149,11 @@ def test_decode_modes() -> None:
     assert "weather_settings_from_json(*it, mode)" in source
     assert "weather_settings_from_json(payload, mode)" in source
     assert "mode == Decode::Strict && (!payload.is_object() || !payload.empty())" in source
+
+
+def test_pattern_is_skipped_when_the_string_is_too_long() -> None:
+    source = emit_cpp(load_schema(REAL_SCHEMA), OUT)[CPP]
+    assert (
+        'errors.push_back("id: longer than 64 bytes");\n  } else {\n    {\n'
+        "      static const std::regex kPattern"
+    ) in source

@@ -359,3 +359,14 @@ func TestDefaultSettingsAreValid(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestTooLongStringIsNotMatchedAgainstThePattern(t *testing.T) {
+	err := MapSettings{ID: strings.Repeat("A", 65)}.Validate()
+	if err == nil || err.Error() != "id: longer than 64 bytes" {
+		t.Errorf("error = %v, want only the length error", err)
+	}
+	err = MapSettings{ID: "A"}.Validate()
+	if err == nil || !strings.Contains(err.Error(), "does not match the pattern") {
+		t.Errorf("error = %v, want the pattern error for a short string", err)
+	}
+}

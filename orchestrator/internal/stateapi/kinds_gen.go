@@ -89,8 +89,7 @@ func (s MapSettings) Validate() error {
 	var errs []string
 	if len(s.ID) > 64 {
 		errs = append(errs, "id: longer than 64 bytes")
-	}
-	if !patternMapID.MatchString(s.ID) {
+	} else if !patternMapID.MatchString(s.ID) {
 		errs = append(errs, "id: does not match the pattern ^[a-z0-9_-]+$")
 	}
 	return joinErrors(errs)
