@@ -105,6 +105,12 @@ def _header(schema: Schema) -> str:
         f"inline constexpr int kProtocolMinor = {schema.minor};",
         f'inline constexpr std::string_view kSchemaHash = "{schema.schema_hash}";\n',
     ]
+    out += [
+        "/// How strictly `*_from_json` decodes a payload. `Strict` rejects unknown and missing keys; `Lenient`",
+        "/// ignores unknown keys and takes the schema default for a missing field (a peer on another minor version).",
+        "/// Known fields are type-checked and validated in both modes.",
+        "enum class Decode { Strict, Lenient };\n",
+    ]
     for section, field in _enum_fields(schema):
         name = _enum_type(section, field)
         out.append(f"/// {_comment(field.description)}")
@@ -154,11 +160,16 @@ def _header(schema: Schema) -> str:
     out.append("std::string_view kind_name(const Change& change);\n")
     for s in schema.sections:
         out.append(
-            f"Result<{_settings_type(s)}> {s.name}_settings_from_json(const nlohmann::json& json);"
+            f"Result<{_settings_type(s)}> {s.name}_settings_from_json("
+            "const nlohmann::json& json, Decode mode = Decode::Strict);"
         )
-    out.append("Result<Settings> settings_from_json(const nlohmann::json& json);")
     out.append(
-        "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload);\n"
+        "Result<Settings> settings_from_json(const nlohmann::json& json, "
+        "Decode mode = Decode::Strict);"
+    )
+    out.append(
+        "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload, "
+        "Decode mode = Decode::Strict);\n"
     )
     out.append("void apply(Settings& settings, const Change& change);")
     out.append("bool bumps_revision(const Change& change);\n")
@@ -263,21 +274,25 @@ def _from_json_field(field: Field) -> list[str]:
         assign = ""
         why = "must be one of " + ", ".join(f'"{v}"' for v in field.values)
     out = ["{", f'  const auto it = json.find("{key}");', "  if (it == json.end()) {"]
-    out += [f"    {fail}{cpp_string(key + ': missing')}}};", "  }", "  const auto& field = *it;"]
-    out += [f"  if ({test}) {{", f"    {fail}{cpp_string(key + ': ' + why)}}};", "  }"]
+    out += ["    if (mode == Decode::Strict) {"]
+    out += [f"      {fail}{cpp_string(key + ': missing')}}};", "    }", "  } else {"]
+    out += ["    const auto& field = *it;"]
+    out += [f"    if ({test}) {{", f"      {fail}{cpp_string(key + ': ' + why)}}};", "    }"]
     if assign:
-        out.append(f"  {assign}")
-    out.append("}")
+        out.append(f"    {assign}")
+    out += ["  }", "}"]
     return out
 
 
 def _unknown_keys(keys: list[str]) -> list[str]:
     test = " && ".join(f'key != "{k}"' for k in keys)
     return [
-        "for (const auto& item : json.items()) {",
-        "  const std::string& key = item.key();",
-        f"  if ({test}) {{",
-        '    return Error{ErrorCode::InvalidPayload, "unknown field " + key};',
+        "if (mode == Decode::Strict) {",
+        "  for (const auto& item : json.items()) {",
+        "    const std::string& key = item.key();",
+        f"    if ({test}) {{",
+        '      return Error{ErrorCode::InvalidPayload, "unknown field " + key};',
+        "    }",
         "  }",
         "}",
     ]
@@ -299,7 +314,10 @@ def _section_functions(section: Section) -> list[str]:
             value = f"std::string(to_string({value}))"
         out.append(f'  out["{camel(field.name)}"] = {value};')
     out += ["  return out;", "}\n"]
-    out.append(f"Result<{name}> {section.name}_settings_from_json(const nlohmann::json& json) {{")
+    out.append(
+        f"Result<{name}> {section.name}_settings_from_json("
+        "const nlohmann::json& json, [[maybe_unused]] Decode mode) {"
+    )
     body = [
         "if (!json.is_object()) {",
         '  return Error{ErrorCode::InvalidPayload, "payload must be an object"};',
@@ -326,7 +344,7 @@ def _settings_functions(schema: Schema) -> list[str]:
     ]
     out.extend(f'  out["{camel(s.name)}"] = to_json(value.{s.name});' for s in schema.sections)
     out += ["  return out;", "}\n"]
-    out.append("Result<Settings> settings_from_json(const nlohmann::json& json) {")
+    out.append("Result<Settings> settings_from_json(const nlohmann::json& json, Decode mode) {")
     body = [
         "if (!json.is_object()) {",
         '  return Error{ErrorCode::InvalidPayload, "settings must be an object"};',
@@ -338,16 +356,19 @@ def _settings_functions(schema: Schema) -> list[str]:
         key, fn = camel(s.name), f"{s.name}_settings_from_json"
         body += ["{", f'  const auto it = json.find("{key}");', "  if (it == json.end()) {"]
         body += [
-            f"    return Error{{ErrorCode::InvalidPayload, {cpp_string(key + ': missing')}}};",
-            "  }",
+            "    if (mode == Decode::Strict) {",
+            f"      return Error{{ErrorCode::InvalidPayload, {cpp_string(key + ': missing')}}};",
+            "    }",
+            "  } else {",
         ]
-        body += [f"  auto parsed = {fn}(*it);", "  if (!parsed.ok()) {"]
+        body += [f"    auto parsed = {fn}(*it, mode);", "    if (!parsed.ok()) {"]
         body += [
-            "    return Error{parsed.error().code, "
+            "      return Error{parsed.error().code, "
             + cpp_string(key + ": ")
             + " + parsed.error().detail};",
+            "    }",
+            f"    result.{s.name} = std::move(parsed.value());",
             "  }",
-            f"  result.{s.name} = std::move(parsed.value());",
             "}",
         ]
     body.append("return result;")
@@ -398,21 +419,22 @@ def _change_functions(schema: Schema) -> list[str]:
         "bool bumps_revision(const Change& change) {",
         "  return std::visit([](const auto& kind) { return bumps_revision_kind(kind); }, change);",
         "}\n",
-        "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload) {",
+        "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload,",
+        "                                [[maybe_unused]] Decode mode) {",
     ]
     for k in schema.kinds:
         name = kind_pascal(k.name)
         out.append(f"  if (kind == {name}::kName) {{")
         if k.replaces is not None:
             out += [
-                f"    auto parsed = {k.replaces}_settings_from_json(payload);",
+                f"    auto parsed = {k.replaces}_settings_from_json(payload, mode);",
                 "    if (!parsed.ok()) {",
             ]
             out += ["      return parsed.error();", "    }"]
             out.append(f"    return Change{{{name}{{std::move(parsed.value())}}}};")
         else:
             message = cpp_string(f"{k.name} takes an empty object")
-            out += ["    if (!payload.is_object() || !payload.empty()) {"]
+            out += ["    if (mode == Decode::Strict && (!payload.is_object() || !payload.empty())) {"]
             out += [f"      return Error{{ErrorCode::InvalidPayload, {message}}};"]
             out += ["    }", f"    return Change{{{name}{{}}}};"]
         out.append("  }")

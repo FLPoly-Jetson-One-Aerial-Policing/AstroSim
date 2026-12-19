@@ -50,10 +50,8 @@ def test_header_declares_the_real_schema() -> None:
         "nlohmann::json to_json(const Settings& value);",
         "nlohmann::json payload_to_json(const Change& change);",
         "std::string_view kind_name(const Change& change);",
-        "Result<MapSettings> map_settings_from_json(const nlohmann::json& json);",
-        "Result<WeatherSettings> weather_settings_from_json(const nlohmann::json& json);",
-        "Result<Settings> settings_from_json(const nlohmann::json& json);",
-        "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload);",
+        "Result<MapSettings> map_settings_from_json(const nlohmann::json& json, Decode mode",
+        "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload, ",
         "void apply(Settings& settings, const Change& change);",
         "bool bumps_revision(const Change& change);",
         "#include <nlohmann/json.hpp>",
@@ -135,3 +133,19 @@ def test_uses_result_ok_not_has_value() -> None:
     source = emit_cpp(load_schema(REAL_SCHEMA), OUT)[CPP]
     assert "!parsed.ok()" in source
     assert "has_value" not in source
+
+
+def test_decode_modes() -> None:
+    files = emit_cpp(load_schema(REAL_SCHEMA), OUT)
+    header, source = files[HPP], files[CPP]
+    assert "enum class Decode { Strict, Lenient };" in header
+    assert (
+        "Result<WeatherSettings> weather_settings_from_json("
+        "const nlohmann::json& json, Decode mode = Decode::Strict);"
+    ) in header
+    assert "Result<Settings> settings_from_json(const nlohmann::json& json, Decode mode" in header
+    assert "const nlohmann::json& payload, Decode mode = Decode::Strict);" in header
+    assert "if (mode == Decode::Strict) {" in source
+    assert "weather_settings_from_json(*it, mode)" in source
+    assert "weather_settings_from_json(payload, mode)" in source
+    assert "mode == Decode::Strict && (!payload.is_object() || !payload.empty())" in source
