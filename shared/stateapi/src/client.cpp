@@ -397,7 +397,7 @@ struct Subscriber::Impl {
   bool warned_minor = false;
   httplib::Client* active = nullptr;
   std::optional<std::string> epoch;  ///< Only touched by the subscriber thread.
-  bool reload_dropped = false;       ///< An overflow discarded a reload; guarded by `mutex` when written.
+  bool reload_dropped = false;       ///< An overflow discarded a reload; only the subscriber thread uses it.
 };
 /// @endcond
 
