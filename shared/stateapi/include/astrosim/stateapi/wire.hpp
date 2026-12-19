@@ -23,13 +23,14 @@ namespace astrosim::stateapi {
 inline constexpr std::size_t kMaxRequestBytes = 64 * 1024;
 /// @brief The longest allowed `source` string, in bytes.
 inline constexpr std::size_t kMaxSourceLength = 64;
-/// @brief Whether `source` is acceptable: 1 to @ref kMaxSourceLength bytes, all printable ASCII (0x20 to 0x7E). The
+/// @brief The most bytes @ref SseParser buffers for one line or one event's data (1 MiB).
+inline constexpr std::size_t kMaxSseEventBytes = 1 << 20;
+
+/// @brief Whether `source` is acceptable: 1 to `kMaxSourceLength` bytes, all printable ASCII (0x20 to 0x7E). The
 /// server logs it, so control characters and multi-byte text are refused.
 /// @param source The text to check.
 /// @return Whether it is valid.
 bool is_valid_source(std::string_view source);
-/// @brief The most bytes @ref SseParser buffers for one line or one event's data (1 MiB).
-inline constexpr std::size_t kMaxSseEventBytes = 1 << 20;
 
 /// @brief The full state at one revision.
 struct Snapshot {
