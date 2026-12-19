@@ -1,3 +1,4 @@
+import pathlib
 from collections.abc import Callable
 
 import pytest
@@ -244,8 +245,117 @@ def test_missing_required_things(valid_toml: str, load_text: Loader) -> None:
         load_text('protocol = "1.0"\n[sections]\nmap = 3\n')
 
 
-def test_unreadable_or_malformed_file(tmp_path: pytest.TempPathFactory, load_text: Loader) -> None:
+def test_unreadable_or_malformed_file(tmp_path: pathlib.Path, load_text: Loader) -> None:
     with pytest.raises(SchemaError, match="cannot read"):
-        load_schema(tmp_path / "missing.toml")  # type: ignore[operator]
+        load_schema(tmp_path / "missing.toml")
     with pytest.raises(SchemaError, match="invalid TOML"):
         load_text("not = [valid")
+
+
+@pytest.mark.parametrize("name", ["_a", "a_", "a__b", "a_b_"])
+def test_rejects_leading_trailing_and_doubled_underscores(
+    valid_toml: str, load_text: Loader, name: str
+) -> None:
+    with pytest.raises(SchemaError, match=r"sections.weather.fields\[0\].name"):
+        load_text(mutate(valid_toml, 'name = "wind_speed_mps"', f'name = "{name}"'))
+    with pytest.raises(SchemaError, match=r"kinds\[0\].name"):
+        load_text(mutate(valid_toml, 'name = "map.set"', f'name = "map.{name}"'))
+
+
+def test_rejects_colliding_kind_identifiers(valid_toml: str, load_text: Loader) -> None:
+    # kind_ident("a_b.set") == kind_ident("a.b_set")
+    extra = (
+        '\n[[kinds]]\nname = "a_b.set"\ndescription = "x"\nreplaces = "map"\n'
+        '\n[[kinds]]\nname = "a.b_set"\ndescription = "y"\nreplaces = "map"\n'
+    )
+    with pytest.raises(SchemaError, match=r"kinds\[4\].name"):
+        load_text(valid_toml + extra)
+
+
+def test_rejects_colliding_field_identifiers(valid_toml: str, load_text: Loader) -> None:
+    # "wind_1" and "wind1" differ in snake_case but share the identifiers wind1 and Wind1.
+    extra = (
+        '\n[[sections.map.fields]]\nname = "wind_1"\ntype = "bool"\ndescription = "x"\n'
+        "default = false\nexample = true\n"
+        '\n[[sections.map.fields]]\nname = "wind1"\ntype = "bool"\ndescription = "x"\n'
+        "default = false\nexample = true\n"
+    )
+    text = valid_toml.replace("[sections.weather]", extra + "\n[sections.weather]", 1)
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[2\].name"):
+        load_text(text)
+
+
+def test_rejects_colliding_section_identifiers(valid_toml: str, load_text: Loader) -> None:
+    section = (
+        '\n[sections.wind_1]\ndescription = "x"\n[[sections.wind_1.fields]]\nname = "f"\n'
+        'type = "bool"\ndescription = "x"\ndefault = false\nexample = true\n'
+        '\n[sections.wind1]\ndescription = "x"\n[[sections.wind1.fields]]\nname = "f"\n'
+        'type = "bool"\ndescription = "x"\ndefault = false\nexample = true\n'
+    )
+    text = mutate(valid_toml, "[[kinds]]", section + "\n[[kinds]]")
+    with pytest.raises(SchemaError, match=r"sections.wind1"):
+        load_text(text)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "[a-z]+",  # not anchored
+        "^[a-z]+",
+        "[a-z]+$",
+        "^[a-z]+\\$",  # the final $ is escaped
+        "^(a)\\1$",  # backreference
+        "^(?=a)a$",  # lookahead
+        "^(?<=a)b$",  # lookbehind
+        "^(?P<n>a)$",  # named group
+        "^(?<n>a)$",
+        "^(?>a)$",  # atomic group
+        "^a++$",  # possessive
+        "^a*+$",
+        "^a?+$",
+        "^a{1,2}+$",
+        "^(?i)a$",  # inline flag
+        "^\\Aa$",
+        "^a\\Z$",
+        "^a\\z$",
+        "^\\ba$",
+        "^a\\B$",
+        "^\\p{L}$",
+        "^\\P{L}$",
+        "^\\k<n>$",
+    ],
+)
+def test_rejects_non_portable_patterns(valid_toml: str, load_text: Loader, pattern: str) -> None:
+    text = mutate(valid_toml, 'pattern = "^[a-z0-9_-]+$"', f"pattern = '{pattern}'")
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].pattern"):
+        load_text(text)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "sample"),
+    [
+        ("^(?:ab|cd)+$", "abcd"),
+        ("^[a-z0-9_-]{1,8}$", "a-1"),
+        ("^a\\.b$", "a.b"),
+        ("^[+*]+$", "+*"),
+        ("^a+?$", "aa"),
+        ("^a\\\\$", "a\\"),
+    ],
+)
+def test_accepts_portable_patterns(
+    valid_toml: str, load_text: Loader, pattern: str, sample: str
+) -> None:
+    text = mutate(valid_toml, 'pattern = "^[a-z0-9_-]+$"', f"pattern = '{pattern}'")
+    text = mutate(text, 'default = "default"', f"default = '{sample}'")
+    text = mutate(text, 'example = "campus"', f"example = '{sample}'")
+    assert load_text(text).sections[0].fields[0].pattern == pattern
+
+
+def test_default_must_fully_match_pattern(valid_toml: str, load_text: Loader) -> None:
+    text = mutate(valid_toml, 'pattern = "^[a-z0-9_-]+$"', 'pattern = "^[a-z]+$"')
+    with pytest.raises(SchemaError, match=r"fields\[0\].example"):
+        load_text(
+            mutate(text, 'default = "default"', 'default = "abc"').replace(
+                'example = "campus"', 'example = "ab\\n"', 1
+            )
+        )

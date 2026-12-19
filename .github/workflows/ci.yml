@@ -98,7 +98,7 @@ jobs:
         working-directory: shared/stateapi/codegen
         run: python3 -X dev -W error -m pytest
       - name: Generated outputs are up to date
-        run: python3 -I shared/stateapi/codegen/generate.py --schema shared/stateapi/schema/kinds.toml --check
+        run: python3 -I shared/stateapi/codegen/generate.py --schema shared/stateapi/schema/kinds.toml --testdata-out shared/stateapi/testdata --check
 
   # gofmt, vet, staticcheck and the Linux race-detector tests, then the cross-compiled binaries.
   # Pull requests get a dev binary (no registry, never downloads images). Pushes get a

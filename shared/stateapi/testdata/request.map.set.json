@@ -1,0 +1,8 @@
+{
+  "baseRevision": 7,
+  "kind": "map.set",
+  "payload": {
+    "id": "campus"
+  },
+  "source": "golden"
+}

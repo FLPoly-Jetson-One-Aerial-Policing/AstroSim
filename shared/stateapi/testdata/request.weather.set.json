@@ -1,0 +1,10 @@
+{
+  "baseRevision": 7,
+  "kind": "weather.set",
+  "payload": {
+    "gustSpeedMps": 12.0,
+    "windFromDeg": 270.0,
+    "windSpeedMps": 7.5
+  },
+  "source": "golden"
+}

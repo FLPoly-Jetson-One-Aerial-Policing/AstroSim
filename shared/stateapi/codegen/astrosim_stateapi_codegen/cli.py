@@ -5,13 +5,18 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from astrosim_stateapi_codegen.emit_cpp import emit_cpp
+from astrosim_stateapi_codegen.emit_testdata import emit_testdata
 from astrosim_stateapi_codegen.schema import Schema, SchemaError, load_schema
 
 Emitter = Callable[[Schema, Path], dict[Path, str]]
 
 # Output option name -> emitter. An emitter returns {output path: file text}; this module
-# does the writing and the --check comparison. Later tasks register their emitters here.
-EMITTERS: dict[str, Emitter] = {}
+# does the writing and the --check comparison. Later tasks add theirs here.
+EMITTERS: dict[str, Emitter] = {
+    "cpp_out": emit_cpp,
+    "testdata_out": emit_testdata,
+}
 
 _OUTPUT_OPTIONS: tuple[tuple[str, str], ...] = (
     ("cpp_out", "directory for the generated C++"),
@@ -43,7 +48,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the generator and return the process exit code.
 
     Returns:
-        0 on success, 1 when ``--check`` finds a stale output, 2 for a schema error.
+        0 on success, 1 when ``--check`` finds a stale output, 2 for a schema error or when
+        two emitters write the same path.
     """
     args = _parser().parse_args(argv)
     try:
@@ -55,7 +61,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name, emitter in EMITTERS.items():
         target: Path | None = getattr(args, name)
         if target is not None:
-            outputs.update(emitter(schema, target))
+            for path, text in emitter(schema, target).items():
+                if path in outputs:
+                    sys.stderr.write(f"error: more than one emitter writes {path}\n")
+                    return 2
+                outputs[path] = text
     if args.check:
         stale = [path for path, text in sorted(outputs.items()) if _differs(path, text)]
         for path in stale:

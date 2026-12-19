@@ -96,3 +96,20 @@ def test_check_passes_when_equal(
     (out / "a.txt").write_bytes(b"same\n")
     args = ["--schema", str(write_schema(valid_toml)), "--cpp-out", str(out), "--check"]
     assert cli.main(args) == 0
+
+
+def test_two_emitters_writing_the_same_path_is_an_error(
+    valid_toml: str,
+    write_schema: Callable[[str], pathlib.Path],
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setitem(cli.EMITTERS, "cpp_out", _fake("a.txt", "one\n"))
+    monkeypatch.setitem(cli.EMITTERS, "testdata_out", _fake("a.txt", "two\n"))
+    out = tmp_path / "out"
+    args = ["--schema", str(write_schema(valid_toml)), "--cpp-out", str(out)]
+    args += ["--testdata-out", str(out)]
+    assert cli.main(args) == 2
+    assert str(out / "a.txt") in capsys.readouterr().err
+    assert not out.exists()

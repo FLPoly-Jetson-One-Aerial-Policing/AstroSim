@@ -1,4 +1,16 @@
-"""Loading and validation of the state API schema (``kinds.toml``)."""
+r"""Loading and validation of the state API schema (``kinds.toml``).
+
+Names are lower snake_case words joined by single underscores (no leading, trailing or doubled
+underscores). Two names that derive the same identifier in any target language are rejected.
+
+Patterns are matched against the whole value (Python ``re.fullmatch``, C++ ``std::regex_match``
+with ECMAScript syntax, Go ``regexp`` anchored), so a pattern must be written anchored as
+``^...$``. Only the subset common to Python ``re``, ECMAScript and Go RE2 is allowed: literals,
+escaped metacharacters, ``.``, character classes, alternation, capturing and ``(?:...)`` groups,
+and the greedy or lazy quantifiers ``* + ? {m,n}``. Rejected: backreferences, lookahead and
+lookbehind, named groups, atomic groups, possessive quantifiers, inline flags, ``\A \Z \z``,
+``\b \B`` and ``\p{...}``.
+"""
 
 import math
 import pathlib
@@ -8,13 +20,15 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
 from astrosim_stateapi_codegen.hashing import schema_hash
+from astrosim_stateapi_codegen.naming import camel, kind_ident, kind_pascal, pascal
 
 FieldType = Literal["bool", "int", "float", "string", "enum"]
 Scalar = bool | int | float | str
 
 _FIELD_TYPES: tuple[str, ...] = ("bool", "int", "float", "string", "enum")
-_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-_KIND_NAME = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
+_WORD = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
+_NAME = re.compile(rf"^{_WORD}$")
+_KIND_NAME = re.compile(rf"^{_WORD}(?:\.{_WORD})+$")
 _PROTOCOL = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 _TOP_KEYS = frozenset({"protocol", "sections", "kinds"})
 _SECTION_KEYS = frozenset({"description", "fields"})
@@ -204,9 +218,34 @@ def _check_value(value: object, field: Field, path: str) -> Scalar:
         return value
     if field.max_len is not None and len(value) > field.max_len:
         raise _fail(path, f"must be at most max_len ({field.max_len}) characters")
-    if field.pattern is not None and re.search(field.pattern, value) is None:
+    if field.pattern is not None and re.fullmatch(field.pattern, value) is None:
         raise _fail(path, f"must match pattern {field.pattern!r}")
     return value
+
+
+_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+_CLASS = re.compile(r"\[[^\]]*\]")
+_FORBIDDEN_ESCAPES = "AZzbBpPk123456789"
+_MIN_ANCHORED = 2
+# Checked against the pattern with escapes and character classes collapsed to one character.
+_FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\((?!\?:)\?"), "must not use (? constructs other than (?:"),
+    (re.compile(r"(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\+"), "must not use possessive quantifiers"),
+)
+
+
+def _portability_problem(pattern: str) -> str | None:
+    """Return why ``pattern`` is not portable across Python, ECMAScript and RE2, or None."""
+    for match in _ESCAPE.finditer(pattern):
+        if match.group(1) in _FORBIDDEN_ESCAPES:
+            return f"must not use the escape {match.group(0)}"
+    collapsed = _CLASS.sub("C", _ESCAPE.sub("E", pattern))
+    if len(collapsed) < _MIN_ANCHORED or not (collapsed[0] == "^" and collapsed[-1] == "$"):
+        return "must be anchored as ^...$"
+    for construct, message in _FORBIDDEN_CONSTRUCTS:
+        if construct.search(collapsed):
+            return message
+    return None
 
 
 def _parse_string_constraints(
@@ -226,6 +265,9 @@ def _parse_string_constraints(
             re.compile(pattern)
         except re.error as err:
             raise _fail(pattern_path, f"is not a valid regular expression ({err})") from err
+        problem = _portability_problem(pattern)
+        if problem is not None:
+            raise _fail(pattern_path, f"is not portable: {problem}")
     max_len = table.get("max_len")
     if max_len is None:
         raise _fail(len_path, "is required on string fields")
@@ -271,6 +313,16 @@ def _parse_field(raw: object, path: str) -> Field:
     return replace(draft, default=default, example=example)
 
 
+def _claim(seen: dict[str, str], idents: tuple[str, ...], name: str, path: str) -> None:
+    """Record the identifiers derived from ``name``; reject one another name already derived."""
+    for ident in idents:
+        other = seen.get(ident)
+        if other is not None and other != name:
+            raise _fail(path, f"{name!r} and {other!r} both derive the identifier {ident!r}")
+    for ident in idents:
+        seen[ident] = name
+
+
 def _parse_section(name: str, raw: object, path: str) -> Section:
     if not _NAME.match(name):
         raise _fail(path, "section name must be lower snake_case")
@@ -282,12 +334,15 @@ def _parse_section(name: str, raw: object, path: str) -> Section:
     if not isinstance(raw_fields, list) or not raw_fields:
         raise _fail(fields_path, "must be a non-empty array of tables")
     fields: list[Field] = []
-    seen: set[str] = set()
+    names: set[str] = set()
+    seen: dict[str, str] = {}
     for index, item in enumerate(raw_fields):
         field = _parse_field(item, f"{fields_path}[{index}]")
-        if field.name in seen:
-            raise _fail(f"{fields_path}[{index}].name", f"duplicate field name {field.name!r}")
-        seen.add(field.name)
+        where = f"{fields_path}[{index}].name"
+        if field.name in names:
+            raise _fail(where, f"duplicate field name {field.name!r}")
+        names.add(field.name)
+        _claim(seen, (camel(field.name), pascal(field.name)), field.name, where)
         fields.append(field)
     return Section(name=name, description=description, fields=tuple(fields))
 
@@ -319,6 +374,9 @@ def _parse(raw: dict[str, Any]) -> Schema:
     _check_keys(raw, _TOP_KEYS, "")
     protocol, major, minor = _parse_protocol(raw)
     raw_sections = _table(raw.get("sections"), "sections")
+    section_idents: dict[str, str] = {}
+    for name in raw_sections:
+        _claim(section_idents, (pascal(name),), name, f"sections.{name}")
     sections = tuple(
         sorted(
             (_parse_section(n, s, f"sections.{n}") for n, s in raw_sections.items()),
@@ -332,10 +390,17 @@ def _parse(raw: dict[str, Any]) -> Schema:
         raise _fail("kinds", "must be a non-empty array of tables")
     names = frozenset(s.name for s in sections)
     kinds: list[Kind] = []
+    kind_idents: dict[str, str] = {}
     for index, item in enumerate(raw_kinds):
         kind = _parse_kind(item, f"kinds[{index}]", names)
         if any(kind.name == other.name for other in kinds):
             raise _fail(f"kinds[{index}].name", f"duplicate kind {kind.name!r}")
+        _claim(
+            kind_idents,
+            (kind_ident(kind.name), kind_pascal(kind.name)),
+            kind.name,
+            f"kinds[{index}].name",
+        )
         kinds.append(kind)
     return Schema(
         protocol=protocol,
