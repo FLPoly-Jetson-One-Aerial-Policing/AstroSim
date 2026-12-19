@@ -72,6 +72,34 @@ jobs:
           CONTAINER_RUNTIME: docker
         run: bash tools/lint.sh
 
+  # Strict Python gate for the state API code generator (shared/stateapi/codegen): black, ruff, mypy,
+  # pytest with a coverage floor, then the generated outputs must match what is committed.
+  stateapi-codegen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: shared/stateapi/codegen
+        run: python3 -m pip install '.[dev]'
+      - name: black
+        working-directory: shared/stateapi/codegen
+        run: black --check .
+      - name: ruff
+        working-directory: shared/stateapi/codegen
+        run: ruff check .
+      - name: mypy
+        working-directory: shared/stateapi/codegen
+        run: mypy --strict astrosim_stateapi_codegen generate.py tests
+      - name: pytest
+        working-directory: shared/stateapi/codegen
+        run: python3 -X dev -W error -m pytest
+      - name: Generated outputs are up to date
+        run: python3 -I shared/stateapi/codegen/generate.py --schema shared/stateapi/schema/kinds.toml --check
+
   # gofmt, vet, staticcheck and the Linux race-detector tests, then the cross-compiled binaries.
   # Pull requests get a dev binary (no registry, never downloads images). Pushes get a
   # release-flavoured binary that embeds the image repository and tag; they also build a dev
@@ -386,7 +414,7 @@ jobs:
   # The downloadable archives, once every gate that applies to pull requests has passed
   # (smoke-docker is deliberately not one of them yet).
   package:
-    needs: [meta, lint, orchestrator, orchestrator-windows, images, smoke]
+    needs: [meta, lint, stateapi-codegen, orchestrator, orchestrator-windows, images, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -1,0 +1,251 @@
+from collections.abc import Callable
+
+import pytest
+from conftest import REAL_SCHEMA, mutate
+
+from astrosim_stateapi_codegen.schema import Schema, SchemaError, load_schema
+
+Loader = Callable[[str], Schema]
+
+
+def test_loads_real_schema() -> None:
+    schema = load_schema(REAL_SCHEMA)
+    assert (schema.major, schema.minor) == (1, 0)
+    assert tuple(s.name for s in schema.sections) == ("map", "weather")
+    assert tuple(k.name for k in schema.kinds) == ("map.set", "state.reload", "weather.set")
+    weather = schema.sections[1]
+    assert [f.name for f in weather.fields] == ["wind_speed_mps", "wind_from_deg", "gust_speed_mps"]
+
+
+def test_loads_valid_values(valid_toml: str, load_text: Loader) -> None:
+    schema = load_text(valid_toml)
+    wind = schema.sections[1].fields[0]
+    assert (wind.min, wind.max, wind.default, wind.unit) == (0.0, 60.0, 0.0, "m/s")
+    assert isinstance(wind.min, float)
+    ident = schema.sections[0].fields[0]
+    assert (ident.pattern, ident.max_len) == ("^[a-z0-9_-]+$", 64)
+    assert schema.kinds[1].action == "reload"
+    assert schema.kinds[0].replaces == "map"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ('protocol = "1.0"\n', 'protocol = "1.0"\nextra = 1\n', "extra"),
+        ('description = "Map."', 'description = "Map."\nextra = 1', "sections.map.extra"),
+        ('unit = "deg"', 'unit = "deg"\nextra = 1', r"sections.weather.fields\[1\].extra"),
+        ('replaces = "map"', 'replaces = "map"\nextra = 1', r"kinds\[0\].extra"),
+    ],
+)
+def test_rejects_unknown_key(
+    valid_toml: str, load_text: Loader, old: str, new: str, path: str
+) -> None:
+    with pytest.raises(SchemaError, match=path):
+        load_text(mutate(valid_toml, old, new))
+
+
+@pytest.mark.parametrize("bad", ['"1"', '"v1.0"', "1.0"])
+def test_rejects_bad_protocol(valid_toml: str, load_text: Loader, bad: str) -> None:
+    with pytest.raises(SchemaError, match="protocol"):
+        load_text(mutate(valid_toml, '"1.0"', bad))
+
+
+def test_rejects_bad_names(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"kinds\[0\].name"):
+        load_text(mutate(valid_toml, 'name = "map.set"', 'name = "MapSet"'))
+    with pytest.raises(SchemaError, match="sections.Map"):
+        load_text(
+            mutate(valid_toml, "[sections.map]", "[sections.Map]").replace(
+                "sections.map.", "sections.Map."
+            )
+        )
+    with pytest.raises(SchemaError, match=r"sections.weather.fields\[0\].name"):
+        load_text(mutate(valid_toml, 'name = "wind_speed_mps"', 'name = "windSpeed"'))
+
+
+def test_kind_needs_exactly_one_of_replaces_or_action(valid_toml: str, load_text: Loader) -> None:
+    both = mutate(valid_toml, 'replaces = "map"', 'replaces = "map"\naction = "reload"')
+    with pytest.raises(SchemaError, match=r"kinds\[0\]"):
+        load_text(both)
+    neither = mutate(valid_toml, 'replaces = "map"\n', "")
+    with pytest.raises(SchemaError, match=r"kinds\[0\]"):
+        load_text(neither)
+
+
+def test_action_must_be_reload(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"kinds\[2\].action"):
+        load_text(mutate(valid_toml, 'action = "reload"', 'action = "explode"'))
+
+
+def test_replaces_must_name_a_section(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"kinds\[0\].replaces"):
+        load_text(mutate(valid_toml, 'replaces = "map"', 'replaces = "nope"'))
+
+
+def test_duplicate_kinds(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"kinds\[1\].name"):
+        load_text(mutate(valid_toml, 'name = "weather.set"', 'name = "map.set"'))
+
+
+def test_min_max_only_on_numbers(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].min"):
+        load_text(mutate(valid_toml, "max_len = 64", "max_len = 64\nmin = 1"))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].max"):
+        load_text(mutate(valid_toml, "max_len = 64", "max_len = 64\nmax = 1"))
+
+
+def test_min_max_must_be_numbers_ordered_and_integral_for_int(
+    valid_toml: str, load_text: Loader
+) -> None:
+    with pytest.raises(SchemaError, match=r"fields\[0\].min"):
+        load_text(mutate(valid_toml, "min = 0", 'min = "0"'))
+    with pytest.raises(SchemaError, match=r"fields\[0\].min"):
+        load_text(mutate(valid_toml, "min = 0", "min = 70"))
+    as_int = mutate(valid_toml, 'type = "float"', 'type = "int"')
+    with pytest.raises(SchemaError, match=r"fields\[0\].default"):
+        load_text(as_int)  # default 0.0 is not an integer
+    int_ok = mutate(as_int, "default = 0.0", "default = 0").replace(
+        "example = 7.5", "example = 7", 1
+    )
+    assert load_text(int_ok).sections[1].fields[0].max == 60
+    with pytest.raises(SchemaError, match=r"fields\[0\].max"):
+        load_text(mutate(int_ok, "max = 60", "max = 60.5"))
+
+
+def test_pattern_and_max_len_only_on_strings(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections.weather.fields\[0\].pattern"):
+        load_text(mutate(valid_toml, "max = 60", 'max = 60\npattern = "x"'))
+    with pytest.raises(SchemaError, match=r"sections.weather.fields\[0\].max_len"):
+        load_text(mutate(valid_toml, "max = 60", "max = 60\nmax_len = 3"))
+
+
+def test_string_requires_max_len(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].max_len"):
+        load_text(mutate(valid_toml, "max_len = 64\n", ""))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].max_len"):
+        load_text(mutate(valid_toml, "max_len = 64", "max_len = 0"))
+
+
+def test_pattern_must_compile(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].pattern"):
+        load_text(mutate(valid_toml, 'pattern = "^[a-z0-9_-]+$"', 'pattern = "("'))
+
+
+ENUM_FIELD = """
+[[sections.map.fields]]
+name = "mode"
+type = "enum"
+description = "Mode."
+default = "a"
+example = "b"
+values = ["a", "b"]
+"""
+
+
+def test_enum_requires_values(valid_toml: str, load_text: Loader) -> None:
+    ok = valid_toml.replace("[sections.weather]", ENUM_FIELD + "\n[sections.weather]", 1)
+    assert load_text(ok).sections[0].fields[1].values == ("a", "b")
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].values"):
+        load_text(mutate(ok, 'values = ["a", "b"]\n', ""))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].values"):
+        load_text(mutate(ok, 'values = ["a", "b"]', "values = []"))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].values"):
+        load_text(mutate(ok, 'values = ["a", "b"]', 'values = ["a", "a"]'))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].values\[1\]"):
+        load_text(mutate(ok, 'values = ["a", "b"]', 'values = ["a", "B"]'))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].default"):
+        load_text(mutate(ok, 'default = "a"', 'default = "z"'))
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].example"):
+        load_text(mutate(ok, 'example = "b"', "example = 1"))
+
+
+def test_values_only_on_enum(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[0\].values"):
+        load_text(mutate(valid_toml, "max_len = 64", 'max_len = 64\nvalues = ["a"]'))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ("default = 0.0\nexample = 7.5", "default = 61.0\nexample = 7.5", "default"),
+        ("default = 0.0\nexample = 7.5", "default = 0.0\nexample = -1.0", "example"),
+        ('default = "default"', 'default = "Bad Id"', "default"),
+        ('example = "campus"', 'example = "' + "a" * 65 + '"', "example"),
+        ('default = "default"', "default = 5", "default"),
+        ("default = 0.0\nexample = 7.5", 'default = "x"\nexample = 7.5', "default"),
+        ("default = 0.0\nexample = 7.5", "default = true\nexample = 7.5", "default"),
+    ],
+)
+def test_default_and_example_must_satisfy_constraints(
+    valid_toml: str, load_text: Loader, old: str, new: str, path: str
+) -> None:
+    with pytest.raises(SchemaError, match=rf"fields\[\d\].{path}"):
+        load_text(mutate(valid_toml, old, new))
+
+
+def test_bool_for_int_and_int_for_float(valid_toml: str, load_text: Loader) -> None:
+    int_field = mutate(valid_toml, 'type = "float"', 'type = "int"')
+    int_field = mutate(int_field, "default = 0.0", "default = true")
+    with pytest.raises(SchemaError, match=r"fields\[0\].default"):
+        load_text(int_field)
+    assert (
+        load_text(mutate(valid_toml, "default = 0.0", "default = 3")).sections[1].fields[0].default
+        == 3.0
+    )
+
+
+def test_bool_field(valid_toml: str, load_text: Loader) -> None:
+    bool_field = """
+[[sections.map.fields]]
+name = "flag"
+type = "bool"
+description = "Flag."
+default = false
+example = true
+"""
+    ok = valid_toml.replace("[sections.weather]", bool_field + "\n[sections.weather]", 1)
+    assert load_text(ok).sections[0].fields[1].example is True
+    with pytest.raises(SchemaError, match=r"sections.map.fields\[1\].default"):
+        load_text(mutate(ok, "default = false", "default = 0"))
+
+
+def test_float_bounds_must_be_finite(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"fields\[0\].max"):
+        load_text(mutate(valid_toml, "max = 60", "max = inf"))
+    with pytest.raises(SchemaError, match=r"fields\[0\].min"):
+        load_text(mutate(valid_toml, "min = 0", "min = nan"))
+
+
+def test_non_finite_default_is_rejected(valid_toml: str, load_text: Loader) -> None:
+    no_bounds = mutate(valid_toml, "min = 0\nmax = 60\ndefault = 0.0", "default = nan")
+    with pytest.raises(SchemaError, match=r"fields\[0\].default"):
+        load_text(no_bounds)
+
+
+def test_duplicate_field_names(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"sections.weather.fields\[1\].name"):
+        load_text(mutate(valid_toml, 'name = "wind_from_deg"', 'name = "wind_speed_mps"'))
+
+
+def test_missing_required_things(valid_toml: str, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match=r"fields\[0\].default"):
+        load_text(mutate(valid_toml, 'default = "default"\n', ""))
+    with pytest.raises(SchemaError, match=r"fields\[0\].type"):
+        load_text(mutate(valid_toml, 'type = "string"', 'type = "blob"'))
+    with pytest.raises(SchemaError, match=r"sections.map.description"):
+        load_text(mutate(valid_toml, 'description = "Map."', 'description = ""'))
+    with pytest.raises(SchemaError, match=r"sections.map.fields"):
+        load_text(valid_toml.replace("[[sections.map.fields]]", "[sections.map.fields]", 1))
+    with pytest.raises(SchemaError, match="kinds"):
+        load_text(valid_toml.split("[[kinds]]")[0])
+    with pytest.raises(SchemaError, match="sections"):
+        load_text('protocol = "1.0"\nsections = {}\n[[kinds]]\nname = "a.b"\n')
+    with pytest.raises(SchemaError, match=r"sections.map: must be a table"):
+        load_text('protocol = "1.0"\n[sections]\nmap = 3\n')
+
+
+def test_unreadable_or_malformed_file(tmp_path: pytest.TempPathFactory, load_text: Loader) -> None:
+    with pytest.raises(SchemaError, match="cannot read"):
+        load_schema(tmp_path / "missing.toml")  # type: ignore[operator]
+    with pytest.raises(SchemaError, match="invalid TOML"):
+        load_text("not = [valid")
