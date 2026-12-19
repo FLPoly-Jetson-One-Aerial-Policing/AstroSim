@@ -66,6 +66,42 @@ target_compile_features(astrosim_stateapi PUBLIC cxx_std_20)
 target_link_libraries(astrosim_stateapi PUBLIC nlohmann_json::nlohmann_json)
 astrosim_stateapi_configure(astrosim_stateapi)
 
+# cpp-httplib: header-only here, without its optional OpenSSL, zlib, brotli and zstd.
+if(NOT TARGET httplib::httplib)
+  include(FetchContent)
+  set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_WOLFSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_MBEDTLS_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+  set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(httplib
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.72.0.tar.gz
+    URL_HASH SHA256=9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(httplib)
+endif()
+
+# Logging for accepted changes.
+if(NOT TARGET astrosim::log)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../log shared/log)
+endif()
+
+find_package(Threads REQUIRED)
+
+add_library(astrosim_stateapi_server src/server.cpp)
+add_library(astrosim::stateapi_server ALIAS astrosim_stateapi_server)
+target_include_directories(astrosim_stateapi_server PUBLIC include)
+target_compile_features(astrosim_stateapi_server PUBLIC cxx_std_20)
+target_link_libraries(astrosim_stateapi_server
+  PUBLIC astrosim::stateapi
+  PRIVATE astrosim::log httplib::httplib Threads::Threads)
+if(WIN32)
+  target_link_libraries(astrosim_stateapi_server PRIVATE ws2_32)
+endif()
+astrosim_stateapi_configure(astrosim_stateapi_server)
+
 if(ASTROSIM_STATEAPI_BUILD_TESTS)
   enable_testing()
   find_package(GTest QUIET)
@@ -84,8 +120,10 @@ if(ASTROSIM_STATEAPI_BUILD_TESTS)
     tests/test_generated.cpp
     tests/test_wire.cpp
     tests/test_store.cpp
-    tests/test_version.cpp)
-  target_link_libraries(astrosim_stateapi_tests PRIVATE astrosim::stateapi GTest::gtest_main)
+    tests/test_version.cpp
+    tests/test_server.cpp)
+  target_link_libraries(astrosim_stateapi_tests PRIVATE astrosim::stateapi astrosim::stateapi_server
+    httplib::httplib Threads::Threads GTest::gtest_main)
   target_compile_definitions(astrosim_stateapi_tests PRIVATE
     GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata")
   astrosim_stateapi_configure(astrosim_stateapi_tests)
