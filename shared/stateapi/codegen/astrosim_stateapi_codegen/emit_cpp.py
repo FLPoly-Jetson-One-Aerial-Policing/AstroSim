@@ -1,7 +1,7 @@
 """C++ emitter: ``kinds.hpp`` and ``kinds.cpp`` in namespace ``astrosim::stateapi``.
 
 The generated code needs the hand-written ``astrosim/stateapi/result.hpp``, which provides
-``Result<T>`` (implicitly constructible from a ``T`` or an ``Error``; ``has_value()``, ``value()``
+``Result<T>`` (implicitly constructible from a ``T`` or an ``Error``; ``ok()``, ``value()``
 and ``error()``), ``Error{ErrorCode code; std::string detail;}`` and ``ErrorCode``.
 """
 
@@ -341,7 +341,7 @@ def _settings_functions(schema: Schema) -> list[str]:
             f"    return Error{{ErrorCode::InvalidPayload, {cpp_string(key + ': missing')}}};",
             "  }",
         ]
-        body += [f"  auto parsed = {fn}(*it);", "  if (!parsed.has_value()) {"]
+        body += [f"  auto parsed = {fn}(*it);", "  if (!parsed.ok()) {"]
         body += [
             "    return Error{parsed.error().code, "
             + cpp_string(key + ": ")
@@ -406,7 +406,7 @@ def _change_functions(schema: Schema) -> list[str]:
         if k.replaces is not None:
             out += [
                 f"    auto parsed = {k.replaces}_settings_from_json(payload);",
-                "    if (!parsed.has_value()) {",
+                "    if (!parsed.ok()) {",
             ]
             out += ["      return parsed.error();", "    }"]
             out.append(f"    return Change{{{name}{{std::move(parsed.value())}}}};")

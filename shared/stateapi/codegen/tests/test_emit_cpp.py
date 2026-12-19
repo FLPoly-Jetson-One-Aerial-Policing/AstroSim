@@ -129,3 +129,9 @@ def test_enum_and_int_fields(valid_toml: str, load_text: Callable[[str], Schema]
 def test_cpp_string_escaping() -> None:
     assert cpp_string('a"b\\c\n\t\r') == '"a\\"b\\\\c\\n\\t\\r"'
     assert cpp_string("\x01é") == '"\\001\\303\\251"'
+
+
+def test_uses_result_ok_not_has_value() -> None:
+    source = emit_cpp(load_schema(REAL_SCHEMA), OUT)[CPP]
+    assert "!parsed.ok()" in source
+    assert "has_value" not in source
