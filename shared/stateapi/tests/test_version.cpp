@@ -23,6 +23,10 @@ TEST(Version, MajorDifferenceIsIncompatible) {
   const std::string minor = "." + std::to_string(kProtocolMinor);
   EXPECT_EQ(check_protocol(std::to_string(kProtocolMajor + 1) + minor, kSchemaHash), Compatibility::IncompatibleMajor);
   EXPECT_EQ(check_protocol(std::to_string(kProtocolMajor + 2) + minor, kSchemaHash), Compatibility::IncompatibleMajor);
+  if (kProtocolMajor > 0) {
+    EXPECT_EQ(check_protocol(std::to_string(kProtocolMajor - 1) + minor, kSchemaHash),
+              Compatibility::IncompatibleMajor);
+  }
 }
 
 TEST(Version, MalformedProtocols) {
