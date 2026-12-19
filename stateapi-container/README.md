@@ -4,7 +4,7 @@
 Clients read the current state, post changes and follow a stream of accepted changes over HTTP and server-sent events
 (SSE) on TCP port 8767. The library is in [../shared/stateapi](../shared/stateapi); this directory packages it as a
 program and the `astrosim-state` image. The protocol is described in
-[../shared/stateapi/STATE_API.md](../shared/stateapi/STATE_API.md) (the protocol, added with the specification).
+[../shared/stateapi/STATE_API.md](../shared/stateapi/STATE_API.md), which also explains how to add a message kind.
 
 State is kept in memory only. Every start picks a new random **epoch**, so a client that sees the epoch change knows the
 server restarted and must reload.

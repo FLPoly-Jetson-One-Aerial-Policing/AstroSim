@@ -104,7 +104,7 @@ jobs:
         working-directory: shared/stateapi/codegen
         run: python3 -X dev -W error -m pytest
       - name: Generated outputs are up to date
-        run: python3 -I shared/stateapi/codegen/generate.py --schema shared/stateapi/schema/kinds.toml --testdata-out shared/stateapi/testdata --go-out orchestrator/internal/stateapi/kinds_gen.go --check
+        run: python3 -I shared/stateapi/codegen/generate.py --schema shared/stateapi/schema/kinds.toml --docs shared/stateapi/STATE_API.md --testdata-out shared/stateapi/testdata --go-out orchestrator/internal/stateapi/kinds_gen.go --check
       - name: Generated Go is gofmt-clean
         run: |
           unformatted="$(gofmt -l orchestrator/internal/stateapi/kinds_gen.go)"

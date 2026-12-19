@@ -252,7 +252,7 @@ The settings classes, the `request_<kind>` methods and the `<section>_changed` s
 | `request_weather_set(weather: AstroSimWeather)` | `weather_changed(weather: AstroSimWeather, revision, source)` |
 | `request_state_reload()` | `state_reloaded(settings)` for every subscriber |
 
-This list may be out of date. The complete and current description, with units, limits and defaults, is in <a href="../shared/stateapi/STATE_API.md">STATE_API.md</a>.
+This list may be out of date. The complete and current description, with units, limits and defaults, is in [STATE_API.md](../shared/stateapi/STATE_API.md).
 
 ## Several displays
 
