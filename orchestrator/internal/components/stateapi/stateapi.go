@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/component"
@@ -63,7 +62,7 @@ func Classify(status int, body []byte) (health.Observation, bool) {
 	if err := json.Unmarshal(body, &b); err != nil || b.OK == nil || b.Protocol == nil || b.Revision == nil {
 		return health.Observation{}, false
 	}
-	major, ok := major(*b.Protocol)
+	major, ok := apitypes.ProtocolMajorOf(*b.Protocol)
 	if !ok {
 		return health.Observation{}, false
 	}
@@ -79,14 +78,4 @@ func Classify(status int, body []byte) (health.Observation, bool) {
 			{Key: "protocol", Label: "Protocol", Value: protocol},
 		},
 	}, true
-}
-
-// major returns the major part of a "major.minor" protocol version.
-func major(protocol string) (int, bool) {
-	head, _, found := strings.Cut(protocol, ".")
-	if !found {
-		return 0, false
-	}
-	n, err := strconv.Atoi(head)
-	return n, err == nil && n >= 0
 }

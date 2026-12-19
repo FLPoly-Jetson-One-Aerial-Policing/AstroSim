@@ -108,6 +108,8 @@ type subscription struct {
 	log *slog.Logger
 	// healthy is true from a received snapshot until the stream is lost.
 	healthy bool
+	// epoch is the epoch of the last snapshot seen, empty before the first.
+	epoch string
 	// warnedProtocol is the incompatible protocol already warned about.
 	warnedProtocol string
 }
@@ -202,7 +204,7 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 		if err := json.Unmarshal([]byte(m.data), &b); err != nil {
 			return false, fmt.Errorf("%s event: %w", m.event, err)
 		}
-		if major, ok := protocolMajor(b.Protocol); !ok || major != ProtocolMajor {
+		if major, ok := ProtocolMajorOf(b.Protocol); !ok || major != ProtocolMajor {
 			if s.warnedProtocol != b.Protocol {
 				s.warnedProtocol = b.Protocol
 				s.log.Warn("the state API speaks an incompatible protocol; ignoring it",
@@ -216,6 +218,15 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 		}
 		if m.event == "snapshot" {
 			s.healthy = true
+			if s.epoch != "" && s.epoch != b.Epoch {
+				// The state API restarted: its settings may differ from
+				// anything seen so far, so this is a reload, not a snapshot.
+				s.log.Info("state API restarted; treating it as a reload", "epoch", b.Epoch, "previous_epoch", s.epoch, "revision", b.Revision)
+				s.epoch = b.Epoch
+				s.Handlers.Dispatch(StateReload{}, Meta{Revision: b.Revision})
+				return true, nil
+			}
+			s.epoch = b.Epoch
 			s.log.Debug("state API snapshot", "revision", b.Revision, "epoch", b.Epoch)
 			return true, nil
 		}
@@ -243,8 +254,8 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 	}
 }
 
-// protocolMajor returns the major part of a "major.minor" protocol version.
-func protocolMajor(protocol string) (int, bool) {
+// ProtocolMajorOf returns the major part of a "major.minor" protocol version, and false if it is malformed.
+func ProtocolMajorOf(protocol string) (int, bool) {
 	head, _, found := strings.Cut(protocol, ".")
 	if !found {
 		return 0, false

@@ -459,3 +459,62 @@ func TestSSEParserCaps(t *testing.T) {
 		t.Error("over-long event data was accepted")
 	}
 }
+
+func withEpoch(t *testing.T, epoch string) string {
+	t.Helper()
+	golden := compact(t, "snapshot.json")
+	out := strings.Replace(golden, `"epoch":"golden-epoch"`, `"epoch":"`+epoch+`"`, 1)
+	if out == golden && epoch != "golden-epoch" {
+		t.Fatal("golden snapshot has no epoch to replace")
+	}
+	return out
+}
+
+func epochServer(t *testing.T, epochs ...string) (*httptest.Server, *atomic.Int32) {
+	return sseServer(t, func(n int, w http.ResponseWriter, r *http.Request) {
+		write(w, frame("snapshot", "0", withEpoch(t, epochs[min(n, len(epochs))-1])))
+		if n < len(epochs) {
+			return // the stream ends; the subscriber reconnects
+		}
+		hold(r)
+	})
+}
+
+func TestSubscriberNewEpochIsAReload(t *testing.T) {
+	srv, n := epochServer(t, "epoch-a", "epoch-b")
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	rcv.wait(t)
+	time.Sleep(100 * time.Millisecond)
+	_ = stop()
+	if n.Load() < 2 {
+		t.Fatalf("connections = %d", n.Load())
+	}
+	rcv.mu.Lock()
+	defer rcv.mu.Unlock()
+	if len(rcv.reloads) != 1 || rcv.reloads[0] != (Meta{Revision: 0}) {
+		t.Errorf("reloads = %+v, want exactly one", rcv.reloads)
+	}
+	if !hasLine(lb.lines("INFO"), "epoch") {
+		t.Errorf("no Info line for the new epoch: %v", lb.lines("INFO"))
+	}
+}
+
+func TestSubscriberSameEpochIsNotAReload(t *testing.T) {
+	srv, n := epochServer(t, "epoch-a", "epoch-a", "epoch-a")
+	log, _ := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	_ = stop()
+	rcv.mu.Lock()
+	defer rcv.mu.Unlock()
+	if len(rcv.reloads) != 0 {
+		t.Errorf("reloads = %+v, want none", rcv.reloads)
+	}
+}
