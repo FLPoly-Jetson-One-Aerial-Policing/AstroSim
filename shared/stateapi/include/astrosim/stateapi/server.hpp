@@ -32,16 +32,23 @@ struct ServerOptions {
 /// never starve the other routes. Events reach every subscriber in revision order.
 class Server {
  public:
+  /// @brief Create a server over a store.
   /// @param store Must outlive the server.
+  /// @param options Limits and test seams.
   Server(Store& store, ServerOptions options);
   ~Server();
   Server(const Server&) = delete;
   Server& operator=(const Server&) = delete;
 
-  /// @brief Bind and serve; blocks until @ref stop. @return False when binding fails.
+  /// @brief Bind and serve; blocks until @ref stop.
+  /// @param host Address to listen on.
+  /// @param port TCP port.
+  /// @return False when binding fails.
   bool listen(const std::string& host, int port);
 
-  /// @brief Bind to a free port without serving yet (for tests). @return The port, or -1 on failure.
+  /// @brief Bind to a free port without serving yet (for tests).
+  /// @param host Address to listen on.
+  /// @return The port, or -1 on failure.
   int bind_to_any_port(const std::string& host);
 
   /// @brief Serve on the port bound by @ref bind_to_any_port; blocks until @ref stop.

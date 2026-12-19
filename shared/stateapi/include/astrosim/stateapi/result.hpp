@@ -24,6 +24,8 @@ enum class ErrorCode {
 };
 
 /// @brief The snake_case wire name of an error code, e.g. `"bad_request"`.
+/// @param code The error code.
+/// @return The wire name.
 inline std::string_view to_string(ErrorCode code) {
   switch (code) {
     case ErrorCode::BadRequest: return "bad_request";
@@ -38,8 +40,8 @@ inline std::string_view to_string(ErrorCode code) {
 
 /// @brief An error code with a human-readable detail.
 struct Error {
-  ErrorCode code;
-  std::string detail;
+  ErrorCode code;      ///< What kind of failure.
+  std::string detail;  ///< Human-readable explanation.
   /// For `Conflict`: the revision the store (or server) was at. Empty for every other error.
   std::optional<std::uint64_t> revision = std::nullopt;
 };
@@ -48,18 +50,27 @@ struct Error {
 template <class T>
 class Result {
  public:
+  /// @brief Hold a value.
+  /// @param value The value.
   Result(T value) : data_(std::in_place_index<0>, std::move(value)) {}
+  /// @brief Hold an error.
+  /// @param error The error.
   Result(Error error) : data_(std::in_place_index<1>, std::move(error)) {}
 
   /// @brief True when this holds a value.
+  /// @return Whether a value is held.
   bool ok() const { return data_.index() == 0; }
 
   /// @brief The value. @throws std::logic_error when this holds an error.
+  /// @return The value.
   T& value() & { return *checked_value(); }
+  /// @copydoc value()
   const T& value() const& { return *checked_value(); }
+  /// @copydoc value()
   T&& value() && { return std::move(*checked_value()); }
 
   /// @brief The error. @throws std::logic_error when this holds a value.
+  /// @return The error.
   const Error& error() const {
     if (ok()) {
       throw std::logic_error("Result holds a value, not an error");

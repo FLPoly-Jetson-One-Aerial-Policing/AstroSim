@@ -17,6 +17,9 @@ namespace astrosim::stateapi {
 /// @brief Calls the routes of protocol v1. Safe to use from several threads; each call opens its own connection.
 class Client {
  public:
+  /// @brief Create a client; nothing connects until a call is made.
+  /// @param host Server host name or address.
+  /// @param port Server TCP port.
   /// @param timeout Applied to connecting, reading and writing.
   Client(std::string host, int port, std::chrono::milliseconds timeout = std::chrono::seconds(2));
 
@@ -26,6 +29,7 @@ class Client {
   Result<Snapshot> get_state();
 
   /// @brief Validate and send a change.
+  /// @param request The change to make.
   /// @return The new revision. `InvalidPayload` (or `BadRequest` for the source) without sending when the change is
   ///         invalid; `Conflict` with `Error::revision` set when `base_revision` is stale; `Unavailable` when the
   ///         server cannot be reached; otherwise the server's error.
@@ -39,17 +43,17 @@ class Client {
 
 /// @brief The event stream connected (`true`) or was lost (`false`).
 struct Connected {
-  bool connected;
+  bool connected;  ///< Whether the stream is connected now.
 };
 
 /// @brief The server speaks an incompatible protocol major version; the subscriber has stopped retrying.
 struct VersionProblem {
-  std::string message;
+  std::string message;  ///< What is incompatible.
 };
 
 /// @brief The first snapshot after (re)connecting came from a different run of the state API: treat it as a reload.
 struct EpochChanged {
-  Snapshot snapshot;
+  Snapshot snapshot;  ///< The state of the new run.
 };
 
 /// @brief Everything a @ref Subscriber reports, in arrival order.
@@ -68,6 +72,10 @@ struct SubscriberOptions {
 /// @ref VersionProblem and stays idle until @ref start is called again.
 class Subscriber {
  public:
+  /// @brief Create a subscriber; call @ref start to connect.
+  /// @param host Server host name or address.
+  /// @param port Server TCP port.
+  /// @param options Timing.
   Subscriber(std::string host, int port, SubscriberOptions options = {});
   ~Subscriber();
   Subscriber(const Subscriber&) = delete;
@@ -81,9 +89,11 @@ class Subscriber {
   void stop();
 
   /// @brief Take the events received so far, oldest first. Never blocks for long.
+  /// @return The queued events; the queue is emptied.
   std::vector<SubscriberEvent> drain();
 
   /// @brief The most recent connection or protocol problem; empty if none.
+  /// @return The message.
   std::string last_error() const;
 
  private:

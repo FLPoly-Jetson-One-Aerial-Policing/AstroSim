@@ -135,6 +135,7 @@ Result<std::uint64_t> Client::post(const ChangeRequest& request) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// @cond INTERNAL
 struct Subscriber::Impl {
   enum class Outcome { Retry, Halt, Stopped };
 
@@ -379,6 +380,7 @@ struct Subscriber::Impl {
   httplib::Client* active = nullptr;
   std::optional<std::string> epoch;  ///< Only touched by the subscriber thread.
 };
+/// @endcond
 
 Subscriber::Subscriber(std::string host, int port, SubscriberOptions options)
     : impl_(std::make_unique<Impl>(std::move(host), port, options)) {}

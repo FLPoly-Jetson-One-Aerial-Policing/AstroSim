@@ -70,6 +70,7 @@ bool is_json_content_type(std::string value) {
 
 }  // namespace
 
+/// @cond INTERNAL
 struct Server::Impl {
   Impl(Store& store_in, ServerOptions options_in) : store(store_in), options(std::move(options_in)) {
     // httplib's default also sets SO_REUSEPORT on Linux, which lets a second process bind the same port and split the
@@ -255,6 +256,7 @@ struct Server::Impl {
   bool stopping = false;
   httplib::Server svr;
 };
+/// @endcond
 
 Server::Server(Store& store, ServerOptions options) : impl_(std::make_unique<Impl>(store, std::move(options))) {}
 

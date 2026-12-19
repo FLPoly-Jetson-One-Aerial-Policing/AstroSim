@@ -18,6 +18,9 @@ enum class Compatibility {
 };
 
 /// @brief Compare a peer's `protocol` ("major.minor") and `schemaHash` with this build's.
+/// @param peer_protocol The peer's `protocol`.
+/// @param peer_schema_hash The peer's `schemaHash`.
+/// @return How the peer relates to this build.
 Compatibility check_protocol(std::string_view peer_protocol, std::string_view peer_schema_hash);
 
 }  // namespace astrosim::stateapi
