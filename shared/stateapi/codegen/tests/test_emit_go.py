@@ -19,6 +19,7 @@ protocol = "2.7"
 
 [sections.plain]
 description = "Plain."
+godot_class = "AstroSimPlain"
 
 [[sections.plain.fields]]
 name = "enabled"

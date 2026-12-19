@@ -6,6 +6,7 @@ protocol = "1.0"
 
 [sections.map]
 description = "Which map the simulation loads."
+godot_class = "AstroSimMapSettings"
 
 [[sections.map.fields]]
 name = "id"
@@ -18,6 +19,7 @@ max_len = 64
 
 [sections.weather]
 description = "Wind conditions applied to the simulated world."
+godot_class = "AstroSimWeather"
 
 [[sections.weather.fields]]
 name = "wind_speed_mps"

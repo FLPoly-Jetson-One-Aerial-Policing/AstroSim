@@ -43,7 +43,20 @@ _NAME = re.compile(rf"^{_WORD}$")
 _KIND_NAME = re.compile(rf"^{_WORD}(?:\.{_WORD})+$")
 _PROTOCOL = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 _TOP_KEYS = frozenset({"protocol", "sections", "kinds"})
-_SECTION_KEYS = frozenset({"description", "fields"})
+_SECTION_KEYS = frozenset({"description", "godot_class", "fields"})
+_GODOT_CLASS = re.compile(r"^AstroSim[A-Z][A-Za-z0-9]*$")
+# Godot classes the display extension already registers by hand; a section may not take these names.
+RESERVED_GODOT_CLASSES = frozenset(
+    {
+        "AstroSimState",
+        "AstroSimFcTelemetry",
+        "AstroSimEngineLink",
+        "AstroSimFcLink",
+        "AstroSimAircraft",
+        "AstroSimStateLink",
+        "AstroSimSettings",
+    }
+)
 _FIELD_KEYS = frozenset(
     {
         "name",
@@ -89,6 +102,7 @@ class Section:
 
     name: str
     description: str
+    godot_class: str
     fields: tuple[Field, ...]
 
 
@@ -360,6 +374,11 @@ def _parse_section(name: str, raw: object, path: str) -> Section:
     table = _table(raw, path)
     _check_keys(table, _SECTION_KEYS, path)
     description = _text(table, "description", path)
+    godot_class = _text(table, "godot_class", path)
+    if not _GODOT_CLASS.match(godot_class):
+        raise _fail(_join(path, "godot_class"), "must match ^AstroSim[A-Z][A-Za-z0-9]*$")
+    if godot_class in RESERVED_GODOT_CLASSES:
+        raise _fail(_join(path, "godot_class"), f"{godot_class!r} is already a Godot class")
     raw_fields = table.get("fields")
     fields_path = _join(path, "fields")
     if not isinstance(raw_fields, list) or not raw_fields:
@@ -377,7 +396,9 @@ def _parse_section(name: str, raw: object, path: str) -> Section:
             seen, (camel(field.name), pascal(field.name), go_pascal(field.name)), field.name, where
         )
         fields.append(field)
-    return Section(name=name, description=description, fields=tuple(fields))
+    return Section(
+        name=name, description=description, godot_class=godot_class, fields=tuple(fields)
+    )
 
 
 def _parse_kind(raw: object, path: str, section_names: frozenset[str]) -> Kind:
@@ -451,6 +472,15 @@ def _parse(raw: dict[str, Any]) -> Schema:
     )
     if not sections:
         raise _fail("sections", "must declare at least one section")
+    godot_owners: dict[str, str] = {}
+    for section in sections:
+        other = godot_owners.get(section.godot_class)
+        if other is not None:
+            raise _fail(
+                f"sections.{section.name}.godot_class",
+                f"{section.godot_class!r} is already used by section {other!r}",
+            )
+        godot_owners[section.godot_class] = section.name
     raw_kinds = raw.get("kinds")
     if not isinstance(raw_kinds, list) or not raw_kinds:
         raise _fail("kinds", "must be a non-empty array of tables")

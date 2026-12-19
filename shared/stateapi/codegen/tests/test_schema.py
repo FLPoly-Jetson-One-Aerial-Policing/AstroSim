@@ -389,13 +389,15 @@ def test_max_len_counts_utf8_bytes(valid_toml: str, load_text: Loader) -> None:
 
 
 ENUM_SECTION = (
-    '\n[sections.{section}]\ndescription = "x"\n[[sections.{section}.fields]]\nname = "{field}"\n'
+    '\n[sections.{section}]\ndescription = "x"\ngodot_class = "AstroSim{klass}"\n'
+    '[[sections.{section}.fields]]\nname = "{field}"\n'
     'type = "enum"\ndescription = "x"\nvalues = {values}\ndefault = "a"\nexample = "a"\n'
 )
 
 
 def with_section(valid_toml: str, section: str, field: str, values: str = '["a", "b"]') -> str:
-    block = ENUM_SECTION.format(section=section, field=field, values=values)
+    klass = section.title().replace("_", "")
+    block = ENUM_SECTION.format(section=section, klass=klass, field=field, values=values)
     return mutate(valid_toml, "[[kinds]]", block + "\n[[kinds]]")
 
 
@@ -469,3 +471,51 @@ def test_rejects_enum_types_that_collide_only_in_go(valid_toml: str, load_text: 
     text = with_section(with_field(valid_toml, "weather", "id"), "weather_i", "d")
     with pytest.raises(SchemaError, match=r"sections\.weather_i\.fields\[0\]\.name"):
         load_text(text)
+
+
+@pytest.mark.parametrize(
+    "bad", ["Map", "AstroSim", "AstroSimmap", "AstroSim_Map", "AstroSimMap!", "astroSimMap"]
+)
+def test_rejects_a_malformed_godot_class(valid_toml: str, load_text: Loader, bad: str) -> None:
+    text = mutate(valid_toml, 'godot_class = "AstroSimMapSettings"', f'godot_class = "{bad}"')
+    with pytest.raises(SchemaError, match=r"sections\.map\.godot_class"):
+        load_text(text)
+
+
+def test_requires_a_godot_class(valid_toml: str, load_text: Loader) -> None:
+    text = mutate(valid_toml, 'godot_class = "AstroSimMapSettings"\n', "")
+    with pytest.raises(SchemaError, match=r"sections\.map\.godot_class"):
+        load_text(text)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "AstroSimState",
+        "AstroSimFcTelemetry",
+        "AstroSimEngineLink",
+        "AstroSimFcLink",
+        "AstroSimAircraft",
+        "AstroSimStateLink",
+        "AstroSimSettings",
+    ],
+)
+def test_rejects_a_godot_class_that_is_already_registered(
+    valid_toml: str, load_text: Loader, name: str
+) -> None:
+    text = mutate(valid_toml, 'godot_class = "AstroSimMapSettings"', f'godot_class = "{name}"')
+    with pytest.raises(SchemaError, match=r"sections\.map\.godot_class.*already a Godot class"):
+        load_text(text)
+
+
+def test_rejects_a_godot_class_used_twice(valid_toml: str, load_text: Loader) -> None:
+    text = mutate(
+        valid_toml, 'godot_class = "AstroSimWeather"', 'godot_class = "AstroSimMapSettings"'
+    )
+    with pytest.raises(SchemaError, match=r"sections\.weather\.godot_class.*used by section 'map'"):
+        load_text(text)
+
+
+def test_loads_the_godot_class(valid_toml: str, load_text: Loader) -> None:
+    schema = load_text(valid_toml)
+    assert [s.godot_class for s in schema.sections] == ["AstroSimMapSettings", "AstroSimWeather"]

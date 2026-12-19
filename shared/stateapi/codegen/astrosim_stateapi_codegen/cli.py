@@ -7,6 +7,7 @@ from pathlib import Path
 
 from astrosim_stateapi_codegen.emit_cpp import emit_cpp
 from astrosim_stateapi_codegen.emit_go import emit_go
+from astrosim_stateapi_codegen.emit_godot import emit_godot
 from astrosim_stateapi_codegen.emit_testdata import emit_testdata
 from astrosim_stateapi_codegen.schema import Schema, SchemaError, load_schema
 
@@ -16,6 +17,7 @@ Emitter = Callable[[Schema, Path], dict[Path, str]]
 # does the writing and the --check comparison. Later tasks add theirs here.
 EMITTERS: dict[str, Emitter] = {
     "cpp_out": emit_cpp,
+    "godot_out": emit_godot,
     "go_out": emit_go,
     "testdata_out": emit_testdata,
 }

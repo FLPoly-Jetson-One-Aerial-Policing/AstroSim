@@ -26,7 +26,7 @@ const ProtocolMajor = 1
 const ProtocolMinor = 0
 
 // SchemaHash identifies the schema this file was generated from.
-const SchemaHash = "80b9f2104d7ac0770f4b460fbe66fcc1e8fad7989352e85d39c92bfabc0f4b48"
+const SchemaHash = "f9a9931a0fb0446be3ede947b8ec0fa0ddcef3a07315cccfebb7588c8c8789ae"
 
 var (
 	patternMapID = regexp.MustCompile("^(?:^[a-z0-9_-]+$)$")
