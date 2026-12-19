@@ -72,6 +72,16 @@ bool is_json_content_type(std::string value) {
 
 struct Server::Impl {
   Impl(Store& store_in, ServerOptions options_in) : store(store_in), options(std::move(options_in)) {
+    // httplib's default also sets SO_REUSEPORT on Linux, which lets a second process bind the same port and split the
+    // clients between two stores. Allow a quick restart (SO_REUSEADDR) but never a shared port.
+    svr.set_socket_options([](socket_t sock) {
+#ifdef _WIN32
+      // SO_REUSEADDR on Windows would let another process hijack the port.
+      httplib::set_socket_opt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
+#else
+      httplib::set_socket_opt(sock, SOL_SOCKET, SO_REUSEADDR, 1);
+#endif
+    });
     svr.set_payload_max_length(options.max_body);
     // Every stream occupies a worker for its whole life. Eight more workers keep POST and health responsive.
     const std::size_t workers = options.max_streams + kRegularWorkers;
