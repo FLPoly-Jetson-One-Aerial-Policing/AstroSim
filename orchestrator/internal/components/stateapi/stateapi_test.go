@@ -96,3 +96,20 @@ func TestClassifyGarbage(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvBindsThePublishAddressInHostMode(t *testing.T) {
+	d := Definition()
+	if env := d.Env(component.DefaultStackContext()); len(env) != 0 {
+		t.Errorf("bridge env = %v, want none", env)
+	}
+	host := component.DefaultStackContext()
+	host.NetworkMode = component.NetworkHost
+	want := map[string]string{"ASTROSIM_STATEAPI_BIND": "127.0.0.1"}
+	if env := d.Env(host); !reflect.DeepEqual(env, want) {
+		t.Errorf("host env = %v, want %v", env, want)
+	}
+	host.PublishAddr = "192.168.1.5"
+	if env := d.Env(host); env["ASTROSIM_STATEAPI_BIND"] != "192.168.1.5" {
+		t.Errorf("host env = %v, want the configured publish address", env)
+	}
+}
