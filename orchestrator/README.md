@@ -299,6 +299,9 @@ engine's UDP port 8765, the flight computer's 8766 and the state API's TCP port 
 computer reaches the engine on `127.0.0.1`. Use it if UDP through the published ports is slow or unreliable, as can
 happen with rootless Podman. Caveats:
 
+- `--publish-addr` does not apply. The state API listens on `127.0.0.1` only, because the orchestrator and the other
+  components reach it there and it has no authorisation yet. For a display on another machine, use bridge mode with
+  `--publish-addr`.
 - The ports of everything in the containers become host ports. Besides 8765, 8766 and 8767 this includes PX4's 4560 (TCP,
   simulator link), 14540 and 14580 (MAVLink) and others. Anything else on the host using those ports clashes, and the
   startup check only looks at the published ports 8765, 8766 (UDP) and 8767 (TCP).

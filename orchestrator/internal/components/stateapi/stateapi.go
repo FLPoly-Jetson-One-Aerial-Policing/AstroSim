@@ -50,13 +50,19 @@ func Definition() component.Definition {
 
 // Env is the container environment. In bridge mode the container keeps its default bind
 // address, because the published port is already limited to the stack's publish address. A
-// host-network container has no published port, so it is told to bind that address itself
-// instead of every interface.
+// host-network container has no published port, so it is told to bind the address the rest
+// of the stack reaches it on (sc.ServiceHost, loopback in host mode). The orchestrator's
+// health probe and the other components use that address, so binding anything else, such as
+// the publish address, would stop the component from ever becoming ready.
+//
+// In host mode the state API therefore listens on loopback only. It is an unauthenticated
+// control port (authorisation is #95). A display on another machine needs bridge mode with
+// --publish-addr.
 func Env(sc component.StackContext) map[string]string {
 	if sc.NetworkMode != component.NetworkHost {
 		return nil
 	}
-	return map[string]string{"ASTROSIM_STATEAPI_BIND": sc.PublishAddr}
+	return map[string]string{"ASTROSIM_STATEAPI_BIND": sc.ServiceHost(ID)}
 }
 
 // healthBody is the part of the GET /v1/health response the orchestrator reads.

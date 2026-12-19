@@ -2,6 +2,7 @@ package stateapi
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"reflect"
 	"testing"
@@ -97,7 +98,7 @@ func TestClassifyGarbage(t *testing.T) {
 	}
 }
 
-func TestEnvBindsThePublishAddressInHostMode(t *testing.T) {
+func TestEnvBindsLoopbackInHostMode(t *testing.T) {
 	d := Definition()
 	if env := d.Env(component.DefaultStackContext()); len(env) != 0 {
 		t.Errorf("bridge env = %v, want none", env)
@@ -108,8 +109,23 @@ func TestEnvBindsThePublishAddressInHostMode(t *testing.T) {
 	if env := d.Env(host); !reflect.DeepEqual(env, want) {
 		t.Errorf("host env = %v, want %v", env, want)
 	}
+	// The publish address is bridge-only. In host mode the stack reaches the component on
+	// the probe host, so that is what it must bind, however the publish address is set.
 	host.PublishAddr = "192.168.1.5"
-	if env := d.Env(host); env["ASTROSIM_STATEAPI_BIND"] != "192.168.1.5" {
-		t.Errorf("host env = %v, want the configured publish address", env)
+	env := d.Env(host)
+	if env["ASTROSIM_STATEAPI_BIND"] != "127.0.0.1" {
+		t.Errorf("host env = %v, want loopback despite the publish address", env)
+	}
+	probeHost, _, err := net.SplitHostPort(host.ProbeAddr(Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["ASTROSIM_STATEAPI_BIND"] != probeHost {
+		t.Errorf("bind %q != probe host %q: the component would never become ready", env["ASTROSIM_STATEAPI_BIND"], probeHost)
+	}
+	bridge := component.DefaultStackContext()
+	bridge.PublishAddr = "192.168.1.5"
+	if env := d.Env(bridge); env != nil {
+		t.Errorf("bridge env = %v, want nil", env)
 	}
 }
