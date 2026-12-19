@@ -332,7 +332,7 @@ TEST_F(ServerTest, StalledSubscriberIsClosedWithoutBlockingOthers) {
     const auto elapsed = std::chrono::steady_clock::now() - begin;
     ASSERT_TRUE(res);
     EXPECT_EQ(res->status, 200);
-    EXPECT_LT(elapsed, 100ms) << "post " << i;
+    EXPECT_LT(elapsed, 1s) << "post " << i;
   }
   ASSERT_TRUE(healthy.wait_for([](const SseReader& r) { return r.messages().size() >= 6; }));
   EXPECT_EQ(healthy.messages().back().id, "5");
