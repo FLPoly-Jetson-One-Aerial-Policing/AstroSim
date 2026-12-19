@@ -235,7 +235,7 @@ A kind is declared once, in the schema. The generator then produces its typed C+
 1. **Declare** the section (if the kind needs new settings) and the kind in `shared/stateapi/schema/kinds.toml`. Every field needs a `type`, a `description`, a `default` and an `example`, plus the constraints it needs. The grammar is in [codegen/README.md](codegen/README.md).
 2. **Bump `protocol`** at the top of the schema: minor for a new kind or a new field with a default, major for a removed, renamed or retyped field or a change of meaning (section 9).
 3. **Regenerate the committed outputs** and commit them with the schema (commands below). C++ and Godot code are generated at build time and are never committed. CI regenerates the committed outputs and fails on any difference.
-4. **Add tests** the kind needs beyond the generated golden files, and fix the tests that pin the old schema.
+4. **Add tests** the kind needs beyond the generated golden files, and update the Python tests that pin the real schema.
 5. **Implement the effect** where it belongs:
    - A C++ component (the engine, the flight computer) links `astrosim::stateapi`, runs a `Subscriber` and handles the typed change in its loop.
    - A lifecycle effect (restarting a container, switching the world) is a typed handler in the orchestrator, `Handlers.On<Kind>`.
@@ -312,13 +312,30 @@ replaces = "time_of_day"
 - **The orchestrator**, for a lifecycle effect (the way issue #52's map switch will restart the engine): in `orchestrator/cmd/astrosim/main.go`, give the `stateapi.Subscriber` a handler, `Handlers: stateapi.Handlers{OnTimeOfDaySet: func(c stateapi.TimeOfDaySet, m stateapi.Meta) { ... }}`. A change of the hour needs no restart, so the orchestrator would leave `OnTimeOfDaySet` nil.
 - **The Godot display**: connect to `time_of_day_changed` on the `AstroSimStateLink` node and move the sun; also read `get_settings().time_of_day.hour` after `connection_changed(true)` and on `state_reloaded`, which is when the whole state is new.
 
-**6. Tests to add.**
+**6. Tests to add.** Tests that must be edited, and tests that should be extended.
 
-- `shared/stateapi/codegen/tests`: nothing new to write for a kind, but five tests pin the real schema and will fail until you update their expected values: `test_schema.py::test_loads_real_schema`, `test_emit_cpp.py::test_header_declares_the_real_schema`, `test_emit_go.py::test_declares_the_real_schema`, `test_emit_testdata.py::test_file_set` and `test_event_and_reload_and_snapshot`. Run the suite (see [codegen/README.md](codegen/README.md#checks)).
+Must be edited: only the Python tests that pin the real `kinds.toml` on purpose. With the example added, exactly these five fail until their expected values are updated: `test_schema.py::test_loads_real_schema`, `test_emit_cpp.py::test_header_declares_the_real_schema`, `test_emit_go.py::test_declares_the_real_schema`, `test_emit_testdata.py::test_file_set` and `test_emit_testdata.py::test_event_and_reload_and_snapshot`. Run the suite (see [codegen/README.md](codegen/README.md#checks)). The C++, Go and Godot tests need no edit: they take the protocol version from the generated constants, and read the golden files, so they pass unchanged after the bump to 1.1 (this was checked with exactly this example).
+
+Should be extended, so the new kind is covered by name:
+
 - `shared/stateapi/tests/test_generated.cpp`: add `request.time_of_day.set.json` to the list in `EveryGoldenRequestDecodesAndReencodes`, and a test that the defaults validate and that an hour of 24.5 and NaN are rejected (compare `ValidateRejectsOutOfRangeWind`).
 - `orchestrator/internal/stateapi/kinds_test.go`: the golden requests are picked up by a glob; add `OnTimeOfDaySet` to `TestDispatch`, and an out-of-range case to the error tests.
 - `display/godot/tests/smoke.gd`: a round-trip of `AstroSimTimeOfDay.hour`, and that `request_time_of_day_set` of an hour of 25 returns -1.
 - A test for the effect itself, where the effect is implemented (an engine test that a `TimeOfDaySet` changes the sun; an orchestrator test with a fake handler).
+
+When writing a test that needs a protocol version, take it from the generated `kProtocol`, `kProtocolMajor` and `kProtocolMinor` (C++) or `Protocol`, `ProtocolMajor` and `ProtocolMinor` (Go), and build a "different major" as the major plus one, so that a bump never breaks it.
+
+**7. Verify.** Everything committed is current when this exits 0 (the regenerate command with `--check`, which includes `--docs`):
+
+```sh
+python3 -I shared/stateapi/codegen/generate.py \
+  --schema shared/stateapi/schema/kinds.toml \
+  --docs shared/stateapi/STATE_API.md \
+  --testdata-out shared/stateapi/testdata \
+  --go-out orchestrator/internal/stateapi/kinds_gen.go --check
+```
+
+Then run the Python gate, `ctest` for `shared/stateapi`, and `go test ./...` in `orchestrator/`.
 
 ## 12. Conformance vectors
 
