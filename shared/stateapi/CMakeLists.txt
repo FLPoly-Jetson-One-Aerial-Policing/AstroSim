@@ -55,17 +55,6 @@ add_custom_command(
   COMMENT "Generating the state API C++ from kinds.toml"
   VERBATIM)
 
-add_library(astrosim_stateapi
-  src/wire.cpp
-  src/store.cpp
-  src/version.cpp
-  ${_stateapi_generated_dir}/kinds.cpp)
-add_library(astrosim::stateapi ALIAS astrosim_stateapi)
-target_include_directories(astrosim_stateapi PUBLIC include ${_stateapi_generated_root})
-target_compile_features(astrosim_stateapi PUBLIC cxx_std_20)
-target_link_libraries(astrosim_stateapi PUBLIC nlohmann_json::nlohmann_json)
-astrosim_stateapi_configure(astrosim_stateapi)
-
 # cpp-httplib: header-only here, without its optional OpenSSL, zlib, brotli and zstd.
 if(NOT TARGET httplib::httplib)
   include(FetchContent)
@@ -89,6 +78,23 @@ if(NOT TARGET astrosim::log)
 endif()
 
 find_package(Threads REQUIRED)
+
+add_library(astrosim_stateapi
+  src/wire.cpp
+  src/store.cpp
+  src/version.cpp
+  src/client.cpp
+  ${_stateapi_generated_dir}/kinds.cpp)
+add_library(astrosim::stateapi ALIAS astrosim_stateapi)
+target_include_directories(astrosim_stateapi PUBLIC include ${_stateapi_generated_root})
+target_compile_features(astrosim_stateapi PUBLIC cxx_std_20)
+target_link_libraries(astrosim_stateapi
+  PUBLIC nlohmann_json::nlohmann_json
+  PRIVATE astrosim::log httplib::httplib Threads::Threads)
+if(WIN32)
+  target_link_libraries(astrosim_stateapi PRIVATE ws2_32)
+endif()
+astrosim_stateapi_configure(astrosim_stateapi)
 
 add_library(astrosim_stateapi_server src/server.cpp)
 add_library(astrosim::stateapi_server ALIAS astrosim_stateapi_server)
@@ -121,7 +127,8 @@ if(ASTROSIM_STATEAPI_BUILD_TESTS)
     tests/test_wire.cpp
     tests/test_store.cpp
     tests/test_version.cpp
-    tests/test_server.cpp)
+    tests/test_server.cpp
+    tests/test_client.cpp)
   target_link_libraries(astrosim_stateapi_tests PRIVATE astrosim::stateapi astrosim::stateapi_server
     httplib::httplib Threads::Threads GTest::gtest_main)
   target_compile_definitions(astrosim_stateapi_tests PRIVATE
