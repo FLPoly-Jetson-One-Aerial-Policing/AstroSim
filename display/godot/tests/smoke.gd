@@ -19,12 +19,19 @@ func _read(name: String) -> PackedByteArray:
 	var dir := ProjectSettings.globalize_path("res://") + "../../shared/proto/testdata/"
 	return FileAccess.get_file_as_bytes(dir + name)
 
+func _wait_for(cond: Callable, timeout_ms: int) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while not cond.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	return cond.call()
+
 func _initialize() -> void:
 	_run()
 
 func _run() -> void:
 	# 1. Classes registered.
-	for c in ["AstroSimState", "AstroSimFcTelemetry", "AstroSimEngineLink", "AstroSimFcLink", "AstroSimAircraft"]:
+	for c in ["AstroSimState", "AstroSimFcTelemetry", "AstroSimEngineLink", "AstroSimFcLink", "AstroSimAircraft",
+			"AstroSimStateLink", "AstroSimSettings", "AstroSimMapSettings", "AstroSimWeather"]:
 		if not _check(ClassDB.class_exists(c), "class missing: " + c):
 			return
 
@@ -134,5 +141,171 @@ func _run() -> void:
 
 	link.queue_free()
 	server.close()
+
+	# 4. State API: typed settings classes and requests.
+	if not _check_state_classes():
+		return
+	if not await _check_state_live():
+		return
 	print("SMOKE OK")
 	quit(0)
+
+## Settings classes and local request validation. Needs no server.
+func _check_state_classes() -> bool:
+	var weather := AstroSimWeather.new()
+	weather.wind_speed_mps = 7.5
+	weather.wind_from_deg = 270.0
+	if not _check(weather.wind_speed_mps == 7.5 and weather.wind_from_deg == 270.0, "weather round trip"):
+		return false
+	var hint := ""
+	for p in ClassDB.class_get_property_list("AstroSimWeather", true):
+		if p["name"] == "wind_speed_mps":
+			hint = p["hint_string"]
+	if not _check(hint == "0,60,0.01", "wind_speed_mps hint: '%s'" % hint):
+		return false
+	var settings := AstroSimSettings.new()
+	if not _check(settings.map is AstroSimMapSettings and settings.weather is AstroSimWeather, "settings sections"):
+		return false
+	if not _check(settings.map.id == "default" and settings.weather.wind_speed_mps == 0.0, "settings defaults"):
+		return false
+
+	var link := AstroSimStateLink.new()
+	link.autostart = false
+	if not _check(link.host == "127.0.0.1" and link.port == 8767 and link.autostart == false, "state link defaults"):
+		return false
+	if not _check(link.get_revision() == 0 and not link.is_connected_to_state(), "state link initial state"):
+		return false
+	# Out-of-range, non-finite and null values are refused locally: -1, and the error names the field.
+	var bad := AstroSimWeather.new()
+	bad.wind_speed_mps = 61.0
+	if not _check(link.request_weather_set(bad) == -1, "wind_speed_mps = 61 was accepted"):
+		return false
+	if not _check("windSpeedMps" in link.get_last_error(), "last_error for 61: '%s'" % link.get_last_error()):
+		return false
+	bad.wind_speed_mps = NAN
+	if not _check(link.request_weather_set(bad) == -1, "wind_speed_mps = NAN was accepted"):
+		return false
+	if not _check("windSpeedMps" in link.get_last_error(), "last_error for NAN: '%s'" % link.get_last_error()):
+		return false
+	bad.wind_speed_mps = 1.0
+	bad.gust_speed_mps = INF
+	if not _check(link.request_weather_set(bad) == -1 and "gustSpeedMps" in link.get_last_error(), "INF accepted"):
+		return false
+	var bad_map := AstroSimMapSettings.new()
+	bad_map.id = "Not Valid!"
+	if not _check(link.request_map_set(bad_map) == -1 and "id" in link.get_last_error(), "bad map id accepted"):
+		return false
+	if not _check(link.request_map_set(null) == -1, "null map accepted"):
+		return false
+	# A valid request on a link that was never started is refused, too.
+	var ok := AstroSimMapSettings.new()
+	ok.id = "campus"
+	if not _check(link.request_map_set(ok) == -1 and "start" in link.get_last_error(), "request before start"):
+		return false
+	link.free()
+	return true
+
+## Live checks against a running astrosim-stateapi, given as ASTROSIM_STATEAPI_SMOKE=host:port.
+func _check_state_live() -> bool:
+	var target := OS.get_environment("ASTROSIM_STATEAPI_SMOKE")
+	if target.is_empty():
+		print("SKIP state API live checks (set ASTROSIM_STATEAPI_SMOKE=host:port)")
+		return true
+	var parts := target.rsplit(":", true, 1)
+	if not _check(parts.size() == 2 and parts[1].is_valid_int(), "ASTROSIM_STATEAPI_SMOKE must be host:port"):
+		return false
+	var link := AstroSimStateLink.new()
+	link.host = parts[0]
+	link.port = int(parts[1])
+	link.autostart = false
+	var connected: Array = []
+	var finished: Array = []
+	var map_changes: Array = []
+	var reloads: Array = []
+	link.connection_changed.connect(func(c): connected.append(c))
+	link.request_finished.connect(func(id, accepted, error): finished.append([id, accepted, error]))
+	link.map_changed.connect(func(m, revision, source): map_changes.append([m.id, revision, source]))
+	link.state_reloaded.connect(func(s): reloads.append(s))
+	root.add_child(link)
+	link.start()
+	if not _check(await _wait_for(func(): return connected == [true], 5000), "no connection_changed(true): %s, error: %s" % [connected, link.get_last_error()]):
+		return false
+	if not _check(link.is_connected_to_state() and link.get_settings() is AstroSimSettings, "state link connected"):
+		return false
+	if not _check(reloads.is_empty(), "the first snapshot must not emit state_reloaded"):
+		return false
+	var revision := link.get_revision()
+
+	var map := AstroSimMapSettings.new()
+	map.id = "smoke"
+	var id := link.request_map_set(map)
+	if not _check(id == 1, "first request id: %d" % id):
+		return false
+	if not _check(await _wait_for(func(): return not finished.is_empty() and not map_changes.is_empty(), 5000), "no request_finished/map_changed: %s %s" % [finished, map_changes]):
+		return false
+	if not _check(finished[0] == [1, true, ""], "request_finished: %s" % [finished[0]]):
+		return false
+	if not _check(map_changes[0][0] == "smoke" and map_changes[0][1] > revision, "map_changed: %s" % [map_changes[0]]):
+		return false
+	var source: String = map_changes[0][2]
+	if not _check(source.begins_with("godot:") and source.to_utf8_buffer().size() <= 64, "source: '%s'" % source):
+		return false
+	if not _check(link.get_settings().map.id == "smoke" and link.get_revision() == map_changes[0][1], "cached settings after change"):
+		return false
+	var stats := link.get_stats()
+	if not _check(stats["requests_sent"] == 1 and stats["requests_failed"] == 0 and stats["connected"], "stats: %s" % [stats]):
+		return false
+
+	# A very long node name must not push the source past 64 bytes.
+	link.name = "L".repeat(100)
+	map.id = "smoke-long"
+	var long_id := link.request_map_set(map)
+	if not _check(long_id == 2 and await _wait_for(func(): return map_changes.size() == 2, 5000), "second change did not arrive"):
+		return false
+	source = map_changes[1][2]
+	if not _check(source.begins_with("godot:/root/LLL") and source.to_utf8_buffer().size() == 64, "long source: '%s'" % source):
+		return false
+
+	# state.reload rebroadcasts the full state to every subscriber.
+	var reload_id := link.request_state_reload()
+	if not _check(await _wait_for(func(): return reloads.size() == 1, 5000), "no state_reloaded after request_state_reload"):
+		return false
+	if not _check(reloads[0] is AstroSimSettings and reloads[0].map.id == "smoke-long", "reloaded settings"):
+		return false
+	if not _check(await _wait_for(func(): return finished.size() == 3, 5000) and finished[2] == [reload_id, true, ""], "reload request_finished: %s" % [finished]):
+		return false
+
+	link.queue_free()
+	return await _check_state_restart(parts[0], int(parts[1]) + 1)
+
+## A restarted state API has a new epoch; the link must report it as state_reloaded. Needs the server binary in
+## ASTROSIM_STATEAPI_SMOKE_BIN; the test starts and kills its own server on `port`.
+func _check_state_restart(host: String, port: int) -> bool:
+	var binary := OS.get_environment("ASTROSIM_STATEAPI_SMOKE_BIN")
+	if binary.is_empty():
+		print("SKIP state API restart check (set ASTROSIM_STATEAPI_SMOKE_BIN=path/to/astrosim-stateapi)")
+		return true
+	OS.set_environment("ASTROSIM_STATEAPI_PORT", str(port))
+	var pid := OS.create_process(binary, [])
+	if not _check(pid > 0, "cannot start %s" % binary):
+		return false
+	var link := AstroSimStateLink.new()
+	link.host = host
+	link.port = port
+	link.autostart = false
+	var connected: Array = []
+	var reloads: Array = []
+	link.connection_changed.connect(func(c): connected.append(c))
+	link.state_reloaded.connect(func(s): reloads.append(s))
+	root.add_child(link)
+	link.start()
+	var ok := await _wait_for(func(): return connected == [true], 10000)
+	if ok:
+		OS.kill(pid)
+		ok = await _wait_for(func(): return connected == [true, false], 10000)
+	if ok:
+		pid = OS.create_process(binary, [])
+		ok = pid > 0 and await _wait_for(func(): return reloads.size() == 1 and connected == [true, false, true], 15000)
+	OS.kill(pid)
+	link.queue_free()
+	return _check(ok, "restart: connected %s, reloads %d, error: %s" % [connected, reloads.size(), link.get_last_error()])

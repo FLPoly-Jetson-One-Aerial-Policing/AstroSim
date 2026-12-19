@@ -8,6 +8,7 @@
 #include "bindings/astrosim_fc_link.hpp"
 #include "bindings/astrosim_fc_telemetry.hpp"
 #include "bindings/astrosim_state.hpp"
+#include "bindings/astrosim_state_link.hpp"
 
 namespace astrosim::bindings {
 
@@ -18,6 +19,8 @@ void initialize(godot::ModuleInitializationLevel level) {
   GDREGISTER_CLASS(AstroSimEngineLink);
   GDREGISTER_CLASS(AstroSimFcLink);
   GDREGISTER_CLASS(AstroSimAircraft);
+  register_generated_types();
+  GDREGISTER_CLASS(AstroSimStateLink);
 }
 
 void uninitialize(godot::ModuleInitializationLevel) {}

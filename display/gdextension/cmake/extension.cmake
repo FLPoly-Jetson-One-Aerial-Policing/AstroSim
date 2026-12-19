@@ -21,15 +21,36 @@ FetchContent_Declare(godot-cpp
   GIT_SHALLOW ON)
 FetchContent_MakeAvailable(godot-cpp)
 
+# The state API's Godot classes (Resources per settings section, typed requests and signals) are generated from the
+# schema into the build directory, never committed.
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+set(_stateapi_dir ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/stateapi)
+set(_godot_gen_dir ${CMAKE_CURRENT_BINARY_DIR}/godot_gen)
+file(GLOB _stateapi_codegen_sources CONFIGURE_DEPENDS ${_stateapi_dir}/codegen/astrosim_stateapi_codegen/*.py)
+set(_godot_gen_outputs
+  ${_godot_gen_dir}/state_resources.hpp
+  ${_godot_gen_dir}/state_resources.cpp
+  ${_godot_gen_dir}/state_link_methods.inc
+  ${_godot_gen_dir}/state_link_gen.cpp)
+add_custom_command(
+  OUTPUT ${_godot_gen_outputs}
+  COMMAND ${Python3_EXECUTABLE} -I ${_stateapi_dir}/codegen/generate.py
+          --schema ${_stateapi_dir}/schema/kinds.toml --godot-out ${_godot_gen_dir}
+  DEPENDS ${_stateapi_dir}/schema/kinds.toml ${_stateapi_dir}/codegen/generate.py ${_stateapi_codegen_sources}
+  COMMENT "Generating the Godot state API classes from kinds.toml"
+  VERBATIM)
+
 add_library(astrosim_gd SHARED
   src/bindings/register_types.cpp
   src/bindings/astrosim_state.cpp
   src/bindings/astrosim_fc_telemetry.cpp
   src/bindings/astrosim_engine_link.cpp
   src/bindings/astrosim_fc_link.cpp
-  src/bindings/astrosim_aircraft.cpp)
-target_include_directories(astrosim_gd PRIVATE src)
-target_link_libraries(astrosim_gd PRIVATE astrosim::display_core godot-cpp)
+  src/bindings/astrosim_aircraft.cpp
+  src/bindings/astrosim_state_link.cpp
+  ${_godot_gen_outputs})
+target_include_directories(astrosim_gd PRIVATE src ${_godot_gen_dir})
+target_link_libraries(astrosim_gd PRIVATE astrosim::display_core astrosim::stateapi godot-cpp)
 astrosim_proto_configure(astrosim_gd)
 if(MSVC)
   # ASTRO_RW_PROP uses __VA_OPT__, which MSVC only supports with its conforming preprocessor.

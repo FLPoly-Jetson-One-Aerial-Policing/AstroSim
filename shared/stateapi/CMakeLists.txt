@@ -12,6 +12,7 @@ else()
 endif()
 
 option(ASTROSIM_STATEAPI_BUILD_TESTS "Build the astrosim_stateapi tests" ${_astrosim_stateapi_top_level})
+option(ASTROSIM_STATEAPI_BUILD_SERVER "Build the server library (the display extension only needs the client)" ON)
 option(ASTROSIM_SANITIZE "Build with AddressSanitizer and UBSan (GCC/Clang)" OFF)
 
 # Warnings and sanitizers apply to this project's own targets only.
@@ -96,19 +97,24 @@ if(WIN32)
 endif()
 astrosim_stateapi_configure(astrosim_stateapi)
 
-add_library(astrosim_stateapi_server src/server.cpp)
-add_library(astrosim::stateapi_server ALIAS astrosim_stateapi_server)
-target_include_directories(astrosim_stateapi_server PUBLIC include)
-target_compile_features(astrosim_stateapi_server PUBLIC cxx_std_20)
-target_link_libraries(astrosim_stateapi_server
-  PUBLIC astrosim::stateapi
-  PRIVATE astrosim::log httplib::httplib Threads::Threads)
-if(WIN32)
-  target_link_libraries(astrosim_stateapi_server PRIVATE ws2_32)
+if(ASTROSIM_STATEAPI_BUILD_SERVER)
+  add_library(astrosim_stateapi_server src/server.cpp)
+  add_library(astrosim::stateapi_server ALIAS astrosim_stateapi_server)
+  target_include_directories(astrosim_stateapi_server PUBLIC include)
+  target_compile_features(astrosim_stateapi_server PUBLIC cxx_std_20)
+  target_link_libraries(astrosim_stateapi_server
+    PUBLIC astrosim::stateapi
+    PRIVATE astrosim::log httplib::httplib Threads::Threads)
+  if(WIN32)
+    target_link_libraries(astrosim_stateapi_server PRIVATE ws2_32)
+  endif()
+  astrosim_stateapi_configure(astrosim_stateapi_server)
 endif()
-astrosim_stateapi_configure(astrosim_stateapi_server)
 
 if(ASTROSIM_STATEAPI_BUILD_TESTS)
+  if(NOT ASTROSIM_STATEAPI_BUILD_SERVER)
+    message(FATAL_ERROR "ASTROSIM_STATEAPI_BUILD_TESTS needs ASTROSIM_STATEAPI_BUILD_SERVER")
+  endif()
   enable_testing()
   find_package(GTest QUIET)
   if(NOT GTest_FOUND)

@@ -17,6 +17,14 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(ASTROSIM_PROTO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/proto shared/proto)
 
+if(ASTROSIM_DISPLAY_BUILD_EXTENSION)
+  # The extension talks to the state API through its client library. Added after CMAKE_MSVC_RUNTIME_LIBRARY above, so
+  # its fetched dependencies (cpp-httplib, nlohmann/json) use the same static CRT.
+  set(ASTROSIM_STATEAPI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(ASTROSIM_STATEAPI_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/stateapi shared/stateapi)
+endif()
+
 add_library(astrosim_display_core STATIC
   src/core/frames.cpp
   src/core/engine_state.cpp
