@@ -3,7 +3,7 @@
 # host, never in a container.
 #
 # Build context is the repository root (the wire tests read
-# shared/proto/testdata). From the repo root:
+# shared/proto/testdata, the stateapi tests shared/stateapi/testdata). From the repo root:
 #
 #   podman build -f orchestrator/build.Dockerfile --target test .
 #   podman build -f orchestrator/build.Dockerfile --target dist -o build/orchestrator .
@@ -14,8 +14,10 @@ ARG GO_IMAGE=docker.io/library/golang:1.26
 FROM ${GO_IMAGE} AS base
 WORKDIR /src
 # Golden vectors live outside the module; tests find them at
-# ../../../shared/proto/testdata relative to internal/wire.
+# ../../../shared/proto/testdata relative to internal/wire, and the state API
+# ones at ../../../shared/stateapi/testdata relative to internal/stateapi.
 COPY shared/proto/testdata /src/shared/proto/testdata
+COPY shared/stateapi/testdata /src/shared/stateapi/testdata
 COPY orchestrator/ /src/orchestrator/
 WORKDIR /src/orchestrator
 
