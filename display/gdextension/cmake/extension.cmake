@@ -31,6 +31,10 @@ add_library(astrosim_gd SHARED
 target_include_directories(astrosim_gd PRIVATE src)
 target_link_libraries(astrosim_gd PRIVATE astrosim::display_core godot-cpp)
 astrosim_proto_configure(astrosim_gd)
+if(MSVC)
+  # ASTRO_RW_PROP uses __VA_OPT__, which MSVC only supports with its conforming preprocessor.
+  target_compile_options(astrosim_gd PRIVATE /Zc:preprocessor)
+endif()
 
 # godot-cpp names its own library with the platform/target/arch suffix; reuse it for ours.
 get_target_property(_gd_suffix godot-cpp GODOTCPP_SUFFIX)
