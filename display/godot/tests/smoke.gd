@@ -150,6 +150,8 @@ func _run() -> void:
 	# 4. State API: typed settings classes and requests.
 	if not _check_state_classes():
 		return
+	if not await _check_state_version_problem():
+		return
 	if not await _check_state_live():
 		return
 	print("SMOKE OK")
@@ -209,6 +211,51 @@ func _check_state_classes() -> bool:
 		return false
 	link.free()
 	return true
+
+## Answer GET requests on `server` with the given JSON body. `peers` keeps the open connections between calls.
+func _serve_json(server: TCPServer, peers: Array, body: String) -> void:
+	while server.is_connection_available():
+		peers.append(server.take_connection())
+	for peer: StreamPeerTCP in peers.duplicate():
+		peer.poll()
+		if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			peers.erase(peer)
+		elif peer.get_available_bytes() > 0:
+			peer.get_data(peer.get_available_bytes())
+			var payload := body.to_utf8_buffer()
+			var head := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % payload.size()
+			peer.put_data(head.to_utf8_buffer() + payload)
+			peer.disconnect_from_host()
+			peers.erase(peer)
+
+## A server on another protocol major: the link reports connection_changed(false) even though it never connected,
+## keeps the reason in last_error, and does not retry.
+func _check_state_version_problem() -> bool:
+	var server := TCPServer.new()
+	if not _check(server.listen(0, "127.0.0.1") == OK and server.get_local_port() > 0, "cannot listen for the version check"):
+		return false
+	var peers: Array = []
+	var link := AstroSimStateLink.new()
+	link.host = "127.0.0.1"
+	link.port = server.get_local_port()
+	link.autostart = false
+	var connected: Array = []
+	link.connection_changed.connect(func(c): connected.append(c))
+	root.add_child(link)
+	link.start()
+	var body := '{"ok":true,"protocol":"99.0","schemaHash":"x","epoch":"e","revision":0}'
+	var ok := await _wait_for(func():
+		_serve_json(server, peers, body)
+		return not connected.is_empty(), 5000)
+	for i in 30:
+		_serve_json(server, peers, body)
+		await process_frame
+	var error := link.get_last_error()
+	var running := link.is_connected_to_state()
+	link.queue_free()
+	server.stop()
+	return _check(ok and connected == [false] and not running and "99.0" in error,
+		"version problem: connection_changed %s, error '%s'" % [connected, error])
 
 ## Live checks against a running astrosim-stateapi, given as ASTROSIM_STATEAPI_SMOKE=host:port.
 func _check_state_live() -> bool:

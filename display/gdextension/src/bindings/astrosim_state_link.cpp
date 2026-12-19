@@ -145,11 +145,13 @@ void AstroSimStateLink::start() {
   last_stream_error_.clear();
   connections_ = 0;
   runtime_ = std::make_unique<Runtime>(to_std(host_), static_cast<int>(port_));
+  ++runtime_generation_;
   running_ = true;
 }
 
 void AstroSimStateLink::stop() {
   runtime_.reset();
+  ++runtime_generation_;
   running_ = false;
   awaiting_snapshot_ = false;
   if (connected_) {
@@ -193,10 +195,9 @@ void AstroSimStateLink::apply_event(const stateapi::SubscriberEvent& event) {
     set_error(problem->message);
     UtilityFunctions::push_warning("AstroSimStateLink: ", to_godot(problem->message));
     awaiting_snapshot_ = false;
-    if (connected_) {
-      connected_ = false;
-      emit_signal("connection_changed", false);
-    }
+    // Always report it, even if the link never connected: listeners show "incompatible", not "still connecting".
+    connected_ = false;
+    emit_signal("connection_changed", false);
   } else if (const auto* first = std::get_if<stateapi::SnapshotEvent>(&event)) {
     // After the first snapshot, a snapshot that differs from the cache means changes were missed (a reconnect to the
     // same run, or an overflow): tell listeners to re-read everything.
@@ -224,12 +225,16 @@ void AstroSimStateLink::apply_event(const stateapi::SubscriberEvent& event) {
 
 void AstroSimStateLink::poll() {
   if (!runtime_) return;
-  // Hold the runtime for the whole call: a handler may call stop() or start().
-  for (const stateapi::SubscriberEvent& event : runtime_->subscriber.drain()) {
-    if (!runtime_) return;
+  // A handler may call stop() or start(). Either one ends this runtime, so events drained from it are stale and must
+  // not be applied. The generation tells them apart even if a new runtime reuses the old one's address.
+  const std::uint64_t generation = runtime_generation_;
+  const auto same_runtime = [&] { return runtime_ && runtime_generation_ == generation; };
+  const std::vector<stateapi::SubscriberEvent> events = runtime_->subscriber.drain();
+  for (const stateapi::SubscriberEvent& event : events) {
+    if (!same_runtime()) return;
     apply_event(event);
   }
-  if (!runtime_) return;
+  if (!same_runtime()) return;
   if (const std::string stream_error = runtime_->subscriber.last_error(); stream_error != last_stream_error_) {
     last_stream_error_ = stream_error;
     if (!stream_error.empty()) set_error(stream_error);
@@ -240,7 +245,7 @@ void AstroSimStateLink::poll() {
       set_error("request " + std::to_string(result.id) + ": " + result.error);
     }
     emit_signal("request_finished", result.id, result.accepted, to_godot(result.error));
-    if (!runtime_) return;
+    if (!same_runtime()) return;
   }
 }
 

@@ -116,6 +116,7 @@ class AstroSimStateLink : public godot::Node {
   std::uint64_t reconnects_ = 0;
   std::uint64_t connections_ = 0;
   std::unique_ptr<Runtime> runtime_;
+  std::uint64_t runtime_generation_ = 0;  ///< Bumped whenever runtime_ is replaced or dropped; see poll().
 
 #include "state_link_methods.inc"
 };
