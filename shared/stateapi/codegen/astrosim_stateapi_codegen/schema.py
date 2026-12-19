@@ -12,8 +12,9 @@ lookbehind, named groups, atomic groups, possessive quantifiers, inline flags, `
 ``\b \B`` and ``\p{...}``.
 
 Those engines disagree on non-ASCII input, so a pattern is also limited to what they all match
-the same way: it must be pure ASCII, and it must not use ``.`` outside a character class, the
-classes ``\d \D \w \W \s \S`` or POSIX bracket classes such as ``[[:alpha:]]``. Write
+the same way: it must be pure ASCII, and it must not use ``.`` outside a character class, negated
+classes ``[^...]``, the classes ``\d \D \w \W \s \S`` or POSIX bracket classes such as
+``[[:alpha:]]``. Write
 explicit ASCII ranges (``[a-z0-9_-]``) instead.
 
 ``max_len`` counts UTF-8 bytes in every language (Python ``len(value.encode("utf-8"))``, C++
@@ -249,12 +250,23 @@ _FORBIDDEN_CONSTRUCTS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
-def _portability_problem(pattern: str) -> str | None:
-    """Return why ``pattern`` is not portable across Python, ECMAScript and RE2, or None."""
+def _engine_problem(pattern: str) -> str | None:
+    """Return why ``pattern`` would match differently per engine on non-ASCII input, or None."""
     if not pattern.isascii():
         return "must contain only ASCII characters"
-    if "[:" in _ESCAPE.sub("E", pattern):
+    plain = _ESCAPE.sub("E", pattern)
+    if "[:" in plain:
         return "must not use POSIX bracket classes"
+    if "[^" in plain:
+        return "must not use negated character classes"
+    return None
+
+
+def _portability_problem(pattern: str) -> str | None:
+    """Return why ``pattern`` is not portable across Python, ECMAScript and RE2, or None."""
+    problem = _engine_problem(pattern)
+    if problem is not None:
+        return problem
     for match in _ESCAPE.finditer(pattern):
         if match.group(1) in _FORBIDDEN_ESCAPES:
             return f"must not use the escape {match.group(0)}"
@@ -392,28 +404,36 @@ def _parse_kind(raw: object, path: str, section_names: frozenset[str]) -> Kind:
 
 
 def _check_type_names(sections: tuple[Section, ...], kinds: list[Kind]) -> None:
-    """Reject generated type names (settings, kinds, enums) that two schema items share."""
+    """Reject generated type names (settings, kinds, enums) that two schema items share.
+
+    Both the C++ and the Go spelling of every name are claimed.
+    """
     owners: dict[str, str] = {"Settings": "the Settings type"}
 
-    def claim(ident: str, owner: str, path: str) -> None:
-        other = owners.setdefault(ident, owner)
-        if other != owner:
-            raise _fail(path, f"{owner} and {other} both generate the type {ident!r}")
+    def claim(idents: tuple[str, ...], owner: str, path: str) -> None:
+        for ident in idents:
+            other = owners.get(ident)
+            if other is not None and other != owner:
+                raise _fail(path, f"{owner} and {other} both generate the type {ident!r}")
+        owners.update(dict.fromkeys(idents, owner))
 
     for section in sections:
-        claim(
-            f"{pascal(section.name)}Settings",
-            f"section {section.name!r}",
-            f"sections.{section.name}",
-        )
+        name = section.name
+        idents = (f"{pascal(name)}Settings", f"{go_pascal(name)}Settings")
+        claim(idents, f"section {name!r}", f"sections.{name}")
     for index, kind in enumerate(kinds):
-        claim(kind_pascal(kind.name), f"kind {kind.name!r}", f"kinds[{index}].name")
+        idents = (kind_pascal(kind.name), go_pascal(kind_ident(kind.name)))
+        claim(idents, f"kind {kind.name!r}", f"kinds[{index}].name")
     for section in sections:
         for index, field in enumerate(section.fields):
             if field.type == "enum":
                 owner = f"field {field.name!r} of section {section.name!r}"
                 path = f"sections.{section.name}.fields[{index}].name"
-                claim(f"{pascal(section.name)}{pascal(field.name)}", owner, path)
+                idents = (
+                    f"{pascal(section.name)}{pascal(field.name)}",
+                    f"{go_pascal(section.name)}{go_pascal(field.name)}",
+                )
+                claim(idents, owner, path)
 
 
 def _parse(raw: dict[str, Any]) -> Schema:

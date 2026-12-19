@@ -333,6 +333,8 @@ def test_rejects_colliding_section_identifiers(valid_toml: str, load_text: Loade
         "^[a[:digit:]]+$",
         "^.+$",  # . matches different things per engine
         "^a.b$",
+        "^[^a]+$",  # a negated class matches a byte, a code point or a rune per engine
+        "^[^\\n]+$",
         "^[a-z]\u00e9$",  # non-ASCII
         "^caf\u00e9$",
     ],
@@ -459,4 +461,11 @@ def test_rejects_fields_with_the_same_go_identifier(valid_toml: str, load_text: 
         "default = false\nexample = true\n\n[sections.weather]",
     )
     with pytest.raises(SchemaError, match=r"sections\.map\.fields\[1\]\.name"):
+        load_text(text)
+
+
+def test_rejects_enum_types_that_collide_only_in_go(valid_toml: str, load_text: Loader) -> None:
+    # Section weather, field id is WeatherId in C++ but WeatherID in Go, as is weather_i, field d.
+    text = with_section(with_field(valid_toml, "weather", "id"), "weather_i", "d")
+    with pytest.raises(SchemaError, match=r"sections\.weather_i\.fields\[0\]\.name"):
         load_text(text)
