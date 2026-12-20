@@ -20,6 +20,7 @@
           { "context": "orchestrator", "integration_id": 15368 },
           { "context": "orchestrator-windows", "integration_id": 15368 },
           { "context": "display", "integration_id": 15368 },
+          { "context": "display-live", "integration_id": 15368 },
           { "context": "display-windows", "integration_id": 15368 },
           { "context": "images (engine)", "integration_id": 15368 },
           { "context": "images (fc)", "integration_id": 15368 },

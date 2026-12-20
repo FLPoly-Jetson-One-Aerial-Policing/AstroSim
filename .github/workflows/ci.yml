@@ -232,6 +232,53 @@ jobs:
           echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
           chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
+      # The first import of a project with a GDExtension writes the cache and then crashes at
+      # exit (a known Godot 4.5 issue), so it runs twice and only the second run has to pass.
+      # The live state API checks are skipped here; the display-live job runs them.
+      - name: Smoke test in headless Godot
+        env:
+          GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
+        run: |
+          "$GODOT" --headless --path display/godot --import || true
+          "$GODOT" --headless --path display/godot --import
+          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-addon-linux
+          path: display/godot/addons/astrosim
+          retention-days: 7
+          if-no-files-found: error
+
+  # The live state API checks of the display smoke test. The display job ships the addon and
+  # runs on ubuntu-22.04, whose GCC 11 has no C++20 <format>; the state API server needs it, so
+  # the server is built and run here on ubuntu-24.04. Nothing from this job is shipped.
+  display-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5-stable/Godot_v4.5-stable_linux.x86_64.zip
+      GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ninja-build
+      - name: Build and install the extension
+        working-directory: display/gdextension
+        run: |
+          cmake --preset linux-debug
+          cmake --build --preset linux-debug
+          cmake --install build/linux-debug
+      - name: Download Godot
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
+          echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
       # The smoke test talks to a real state API server, built here on the host (the generated code
       # needs Python 3.12 from the step above). Its tests already run in the images job.
       - name: Build the state API server
@@ -256,12 +303,6 @@ jobs:
           "$GODOT" --headless --path display/godot --import || true
           "$GODOT" --headless --path display/godot --import
           "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: display-addon-linux
-          path: display/godot/addons/astrosim
-          retention-days: 7
-          if-no-files-found: error
 
   # The display bridge on Windows: the extension must build with MSVC and both templates must
   # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
@@ -473,7 +514,7 @@ jobs:
   # The Godot addon archive, once both platforms' display jobs have passed. The zip root holds
   # addons/astrosim/, so users unzip it at the root of their Godot project.
   display-package:
-    needs: [meta, display, display-windows]
+    needs: [meta, display, display-live, display-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
