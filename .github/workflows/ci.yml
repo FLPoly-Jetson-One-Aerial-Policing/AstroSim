@@ -60,6 +60,34 @@ jobs:
             echo "Image tag in the binary: \`${IMAGE_TAG:-none (dev build)}\`"
           } >>"$GITHUB_STEP_SUMMARY"
 
+  # Which parts of the pipeline this run needs (tools/ci/changes.sh). A pull request skips the
+  # display jobs, or the core jobs (orchestrator, images, smoke, package), when it changes none
+  # of their inputs. Pushes to main, tags and manual runs always run everything, so a release
+  # is gated by the full pipeline. lint and stateapi-codegen are quick and always run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      display: ${{ steps.changes.outputs.display }}
+      core: ${{ steps.changes.outputs.core }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out a merge commit; its first parent is the base branch tip.
+          fetch-depth: 2
+      - id: changes
+        run: tools/ci/changes.sh
+      - name: Summarise
+        env:
+          NEEDS_DISPLAY: ${{ steps.changes.outputs.display }}
+          NEEDS_CORE: ${{ steps.changes.outputs.core }}
+          FILES: ${{ steps.changes.outputs.files }}
+        run: |
+          {
+            echo "### What runs"
+            echo "Display bridge: \`$NEEDS_DISPLAY\`. Orchestrator, images and smoke tests: \`$NEEDS_CORE\`. Changed files looked at: \`$FILES\`."
+          } >>"$GITHUB_STEP_SUMMARY"
+
   # clang-format, shellcheck, hadolint, actionlint and doxygen, in the same pinned container
   # that developers run with tools/lint.sh.
   lint:
@@ -118,7 +146,8 @@ jobs:
   # release-flavoured binary that embeds the image repository and tag; they also build a dev
   # binary for the smoke test, which runs against the locally built images.
   orchestrator:
-    needs: meta
+    needs: [meta, changes]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -175,6 +204,8 @@ jobs:
   # The orchestrator's Windows-specific code (locking, process and signal handling) only
   # runs for real here. The Linux job above cannot exercise it.
   orchestrator-windows:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -208,6 +239,8 @@ jobs:
   # saved them, and pull requests also read main's, so a pull request cannot change what main
   # or another pull request restores.
   display-build:
+    needs: changes
+    if: needs.changes.outputs.display == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     strategy:
@@ -288,7 +321,8 @@ jobs:
   # binary that ships, so this job does not compile godot-cpp a third time. Nothing from this
   # job is shipped.
   display-live:
-    needs: display-build
+    needs: [changes, display-build]
+    if: needs.changes.outputs.display == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -344,6 +378,8 @@ jobs:
   # version and its installed MSVC toolsets, since CMake picks the installed Visual Studio.
   # The required check is the "display-windows" gate below.
   display-windows-build:
+    needs: changes
+    if: needs.changes.outputs.display == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -402,39 +438,47 @@ jobs:
 
   # The required checks "display" and "display-windows". Branch protection needs checks under
   # fixed names, and a matrix job reports one check per leg ("display-build (debug)" and so
-  # on). Each gate passes when every leg passed. They run even after a failure, so a failed or
+  # on). Each gate passes when every leg passed, or when the pull request did not need the
+  # display bridge and the legs were skipped. They run even after a failure, so a failed or
   # cancelled leg fails the gate instead of skipping it, which would count as passing.
   display:
-    needs: display-build
+    needs: [changes, display-build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check the build legs
         env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.display }}
           LEGS: ${{ needs.display-build.result }}
         run: |
-          echo "legs: $LEGS"
-          [ "$LEGS" = success ]
+          echo "changes: $CHANGES, display needed: $NEEDED, legs: $LEGS"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$NEEDED" = true ]; then [ "$LEGS" = success ]; else [ "$LEGS" = skipped ]; fi
 
   display-windows:
-    needs: display-windows-build
+    needs: [changes, display-windows-build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check the build legs
         env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.display }}
           LEGS: ${{ needs.display-windows-build.result }}
         run: |
-          echo "legs: $LEGS"
-          [ "$LEGS" = success ]
+          echo "changes: $CHANGES, display needed: $NEEDED, legs: $LEGS"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$NEEDED" = true ]; then [ "$LEGS" = success ]; else [ "$LEGS" = skipped ]; fi
 
   # Builds each image. The C++ unit tests (under ASan and UBSan) run inside the Dockerfile's
   # build stage, so a failing test fails this job, exactly as it does locally. The built
   # image is saved for the smoke jobs. The check names are "images (engine)", "images (fc)" and "images (state)".
   images:
-    needs: meta
+    needs: [meta, changes]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     # The first PX4 build is long. Later runs reuse the registry cache.
     timeout-minutes: 180

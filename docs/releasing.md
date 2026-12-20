@@ -5,8 +5,9 @@ This page is for maintainers and contributors. Users only need to download an ar
 [Starting the simulator](../README.md#starting-the-simulator).
 
 Everything is built by one GitHub Actions workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It lints, builds
-and tests the orchestrator (on Linux and Windows) and every image, runs the end-to-end smoke test, and packages the archives.
-A release is gated by the same checks as every pull request.
+and tests the orchestrator (on Linux and Windows), every image and the Godot display bridge, runs the end-to-end smoke test,
+and packages the archives. A release, and every push to `main`, runs the whole pipeline. A pull request runs only the parts
+whose inputs it changes (see [What a pull request runs](#what-a-pull-request-runs)).
 
 ## What a build produces
 
@@ -121,12 +122,34 @@ pull request.
   again on the combined code, so `main` only ever receives a commit that was tested against the current `main`.
 - Commits follow [AGENTS.md](../AGENTS.md): `<branch-name>: <Imperative summary ending with a period.>`.
 
+## What a pull request runs
+
+The **changes** job (`tools/ci/changes.sh`) compares a pull request with the base branch and picks the parts it needs:
+
+| Part | Jobs | Runs when the pull request changes |
+|-|-|-|
+| Always | `meta`, `changes`, `lint`, `stateapi-codegen` | anything |
+| Display bridge | `display-build`, `display-live`, `display-windows-build`, `display-package` | `display/`, `shared/`, `stateapi-container/`, `tools/ci/` or `.github/workflows/` |
+| Core | `orchestrator`, `orchestrator-windows`, `images`, `smoke`, `smoke-docker`, `package` | anything outside `display/` and `docs/` |
+
+A job skipped this way passes as a required check. If the script cannot tell what changed, it runs everything. The required
+checks `display` and `display-windows` are gate jobs: each passes when all its matrix legs (one per Godot template) passed, or
+when they were skipped because nothing they build from changed.
+
+The display jobs cache their CMake build tree, because compiling godot-cpp takes about 15 minutes on a runner. The cache key
+is the preset, the toolchain (runner image, CMake, compiler) and the files that pin godot-cpp and its flags
+(`display/gdextension/cmake/extension.cmake`, `CMakePresets.json`). A restored tree rebuilds only what changed. To force a
+clean build, delete the `display-*` entries under **Actions > Caches**.
+
 ## Checking the workflow locally
 
 You cannot run the whole workflow outside GitHub, but its parts run on a developer machine:
 
 - `tools/lint.sh` runs the same lint checks, in the same container.
 - `orchestrator/build.sh --test` and `orchestrator/build.sh` run the orchestrator tests and builds.
+- `tools/ci/changes.sh` prints what a pull request would run. It reads the merge commit GitHub builds, so make one: run
+  `git switch --detach origin/main && git merge --no-ff --no-edit <branch>`, then
+  `GITHUB_EVENT_NAME=pull_request tools/ci/changes.sh`, then `git switch -` to go back.
 - `tools/ci/version.sh` and `tools/package.sh` are plain bash scripts. Try them with `GITHUB_EVENT_NAME=push
   GITHUB_REF=refs/tags/v0.1.0 GITHUB_SHA=$(git rev-parse HEAD) tools/ci/version.sh`.
 - `orchestrator/scripts/smoke.sh` is the end-to-end test; see [orchestrator/README.md](../orchestrator/README.md).
