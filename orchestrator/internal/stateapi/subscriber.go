@@ -202,8 +202,8 @@ func staleOr(err error, timedOut bool, stale time.Duration) error {
 type snapshotBody struct {
 	Protocol   string          `json:"protocol"`
 	SchemaHash string          `json:"schemaHash"`
-	Epoch      string          `json:"epoch"`
-	Revision   uint64          `json:"revision"`
+	Epoch      *string         `json:"epoch"`
+	Revision   *uint64         `json:"revision"`
 	Settings   json.RawMessage `json:"settings"`
 }
 
@@ -239,34 +239,38 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 			s.log.Warn("the state API differs from this build in minor version or schema; continuing",
 				"protocol", b.Protocol, "expected", Protocol, "schemaHash", b.SchemaHash, "expectedSchemaHash", SchemaHash)
 		}
+		if b.Epoch == nil || *b.Epoch == "" || b.Revision == nil {
+			return false, fmt.Errorf("%s event needs a non-empty epoch and a revision", m.event)
+		}
+		epoch, revision := *b.Epoch, *b.Revision
 		// A server on another minor version may add or lack sections and fields.
 		settings, err := DecodeSettingsLenient(b.Settings)
 		if err != nil {
 			return false, fmt.Errorf("%s event settings: %w", m.event, err)
 		}
-		meta := Meta{Revision: b.Revision}
+		meta := Meta{Revision: revision}
 		// resync reports whether the subscriber may have missed changes since the last event it handled.
-		resync := !s.haveRevision || s.revision != b.Revision
-		s.revision, s.haveRevision = b.Revision, true
+		resync := !s.haveRevision || s.revision != revision
+		s.revision, s.haveRevision = revision, true
 		if m.event == "snapshot" {
 			s.healthy = true
-			if s.epoch != "" && s.epoch != b.Epoch {
+			if s.epoch != "" && s.epoch != epoch {
 				// The state API restarted: its settings may differ from
 				// anything seen so far, so this is a reload, not a snapshot.
-				s.log.Info("state API restarted; treating it as a reload", "epoch", b.Epoch, "previous_epoch", s.epoch, "revision", b.Revision)
-				s.epoch = b.Epoch
+				s.log.Info("state API restarted; treating it as a reload", "epoch", epoch, "previous_epoch", s.epoch, "revision", revision)
+				s.epoch = epoch
 				s.Handlers.Dispatch(StateReload{}, meta)
 				s.deliver(settings, meta)
 				return true, nil
 			}
-			s.epoch = b.Epoch
-			s.log.Debug("state API snapshot", "revision", b.Revision, "epoch", b.Epoch)
+			s.epoch = epoch
+			s.log.Debug("state API snapshot", "revision", revision, "epoch", epoch)
 			if resync {
 				s.deliver(settings, meta)
 			}
 			return true, nil
 		}
-		s.log.Debug("state API reload", "revision", b.Revision, "epoch", b.Epoch)
+		s.log.Debug("state API reload", "revision", revision, "epoch", epoch)
 		s.Handlers.Dispatch(StateReload{}, meta)
 		s.deliver(settings, meta)
 		return false, nil

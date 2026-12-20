@@ -610,6 +610,60 @@ func TestSubscriberWarnsOncePerUnknownEventName(t *testing.T) {
 	}
 }
 
+func TestSubscriberRejectsASnapshotWithoutEpochOrRevision(t *testing.T) {
+	good := compact(t, "snapshot.json")
+	var snap map[string]any
+	if err := json.Unmarshal([]byte(good), &snap); err != nil {
+		t.Fatal(err)
+	}
+	variant := func(mutate func(map[string]any)) string {
+		m := map[string]any{}
+		for k, v := range snap {
+			m[k] = v
+		}
+		mutate(m)
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	cases := map[string]string{
+		"missing epoch":    variant(func(m map[string]any) { delete(m, "epoch") }),
+		"empty epoch":      variant(func(m map[string]any) { m["epoch"] = "" }),
+		"missing revision": variant(func(m map[string]any) { delete(m, "revision") }),
+	}
+	for name, bad := range cases {
+		for _, event := range []string{"snapshot", "reload"} {
+			t.Run(name+" "+event, func(t *testing.T) {
+				srv, n := sseServer(t, func(c int, w http.ResponseWriter, r *http.Request) {
+					if c == 1 {
+						write(w, frame(event, "0", bad)+changeFrame(t))
+						hold(r)
+						return
+					}
+					write(w, snapshotFrame(t))
+					hold(r)
+				})
+				log, _ := newLogger()
+				rcv := newReceived()
+				stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log, BackoffMin: 5 * time.Millisecond, BackoffMax: 10 * time.Millisecond})
+				deadline := time.Now().Add(5 * time.Second)
+				for n.Load() < 2 && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				_ = stop()
+				if n.Load() < 2 {
+					t.Errorf("connections = %d, want a reconnect", n.Load())
+				}
+				if len(rcv.maps) != 0 {
+					t.Errorf("a change after a malformed %s was dispatched: %+v", event, rcv.maps)
+				}
+			})
+		}
+	}
+}
+
 func TestSubscriberDecodesLeniently(t *testing.T) {
 	var snap map[string]any
 	if err := json.Unmarshal([]byte(compact(t, "snapshot.json")), &snap); err != nil {
