@@ -13,7 +13,6 @@
 #include <thread>
 #include <utility>
 
-#include "astrosim/log/log.hpp"
 #include "astrosim/stateapi/version.hpp"
 
 namespace astrosim::stateapi {
@@ -260,8 +259,8 @@ struct Subscriber::Impl {
           warned_minor = true;
         }
         if (first) {
-          log::warn("state API protocol {} differs from this build's {} in minor version or schema", protocol,
-                    kProtocol);
+          warn("state API protocol " + protocol + " differs from this build's " + std::string(kProtocol) +
+               " in minor version or schema");
         }
         return false;
       }
@@ -279,7 +278,14 @@ struct Subscriber::Impl {
   /// Log a change kind or event name this build does not know, once per name. Subscriber thread only.
   void warn_unknown_once(const std::string& what) {
     if (warned_unknown.insert(what).second) {
-      log::warn("state API: skipping unknown '{}' (the server may be on a newer minor version)", what);
+      warn("state API: skipping unknown '" + what + "' (the server may be on a newer minor version)");
+    }
+  }
+
+  /// Hand a warning to the owner's sink, if there is one. Subscriber thread only.
+  void warn(const std::string& message) const {
+    if (options.on_warning) {
+      options.on_warning(message);
     }
   }
 

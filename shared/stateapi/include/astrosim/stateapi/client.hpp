@@ -6,8 +6,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -69,6 +71,10 @@ struct SubscriberOptions {
   /// closed and the subscriber reconnects, so the owner sees a fresh snapshot of the full current state.
   std::size_t max_queued_events = 1024;
   std::chrono::milliseconds connect_timeout{500};  ///< Limit for opening a connection; bounds `stop()` too.
+  /// Receives each warning: once per unknown change kind or event name, and once for a minor version or schema
+  /// difference. Called on the subscriber thread, so it must be thread-safe and must not block. A null function
+  /// discards the warnings.
+  std::function<void(std::string_view)> on_warning = nullptr;
 };
 
 /// @brief Follows `/v1/events` on a background thread and reconnects with exponential backoff.

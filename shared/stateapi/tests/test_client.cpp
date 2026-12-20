@@ -4,9 +4,11 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -534,6 +536,23 @@ std::size_t count_of(const std::string& text, const std::string& needle) {
   return count;
 }
 
+/// Collects warnings from the subscriber thread.
+struct Warnings {
+  std::mutex mutex;
+  std::string text;
+
+  std::function<void(std::string_view)> sink() {
+    return [this](std::string_view message) {
+      const std::lock_guard lock(mutex);
+      text += std::string(message) + "\n";
+    };
+  }
+  std::string all() {
+    const std::lock_guard lock(mutex);
+    return text;
+  }
+};
+
 }  // namespace
 
 TEST(SubscriberCompat, AnUnknownKindIsSkippedWithOneWarningAndNoReconnect) {
@@ -541,8 +560,10 @@ TEST(SubscriberCompat, AnUnknownKindIsSkippedWithOneWarningAndNoReconnect) {
   const std::string frames = snapshot_frame(snapshot_body()) + change_frame(future) + change_frame(future) +
                              change_frame(map_change_event("campus", 2));
   FrameServer server(frames, snapshot_body());
-  testing::internal::CaptureStderr();
-  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  Warnings warnings;
+  SubscriberOptions options = fast_options();
+  options.on_warning = warnings.sink();
+  Subscriber subscriber("127.0.0.1", server.port(), options);
   subscriber.start();
   auto events = collect(subscriber, 3);
   std::this_thread::sleep_for(300ms);  // negative check: nothing else may arrive or reconnect
@@ -550,7 +571,7 @@ TEST(SubscriberCompat, AnUnknownKindIsSkippedWithOneWarningAndNoReconnect) {
     events.push_back(std::move(event));
   }
   subscriber.stop();
-  const std::string log = testing::internal::GetCapturedStderr();
+  const std::string log = warnings.all();
   ASSERT_EQ(events.size(), 3U);
   EXPECT_TRUE(std::holds_alternative<Connected>(events[0]));
   EXPECT_TRUE(std::get<Connected>(events[0]).connected);
@@ -565,12 +586,14 @@ TEST(SubscriberCompat, AnUnknownEventNameIsSkipped) {
   const std::string frames = snapshot_frame(snapshot_body()) + "event: mystery\nid: 1\ndata: {}\n\n" +
                              change_frame(map_change_event("campus", 2));
   FrameServer server(frames, snapshot_body());
-  testing::internal::CaptureStderr();
-  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  Warnings warnings;
+  SubscriberOptions options = fast_options();
+  options.on_warning = warnings.sink();
+  Subscriber subscriber("127.0.0.1", server.port(), options);
   subscriber.start();
   const auto events = collect(subscriber, 3);
   subscriber.stop();
-  testing::internal::GetCapturedStderr();
+  EXPECT_EQ(count_of(warnings.all(), "mystery"), 1U) << warnings.all();
   ASSERT_EQ(events.size(), 3U);
   EXPECT_TRUE(std::holds_alternative<ChangeEvent>(events[2]));
   EXPECT_EQ(server.stream_requests(), 1);
@@ -645,14 +668,29 @@ TEST(SubscriberCompat, AKnownFieldOfTheWrongTypeIsStillRejected) {
 TEST(SubscriberCompat, ADifferentMinorWarnsOnceAcrossHealthAndSnapshot) {
   const std::string protocol = std::to_string(kProtocolMajor) + "." + std::to_string(kProtocolMinor + 1);
   FrameServer server(snapshot_frame(snapshot_body(protocol)), snapshot_body(protocol), protocol);
-  testing::internal::CaptureStderr();
-  Subscriber subscriber("127.0.0.1", server.port(), fast_options());
+  Warnings warnings;
+  SubscriberOptions options = fast_options();
+  options.on_warning = warnings.sink();
+  Subscriber subscriber("127.0.0.1", server.port(), options);
   subscriber.start();
   const auto events = collect(subscriber, 2);
   subscriber.stop();
-  const std::string log = testing::internal::GetCapturedStderr();
+  const std::string log = warnings.all();
   ASSERT_EQ(events.size(), 2U);
   EXPECT_EQ(count_of(log, "differs"), 1U) << log;
+}
+
+TEST(SubscriberCompat, WarningsAreDiscardedWithoutACallback) {
+  const json future = {{"kind", "future.set"}, {"payload", {{"x", 1}}}, {"revision", 1}, {"source", "s"}};
+  const std::string protocol = std::to_string(kProtocolMajor) + "." + std::to_string(kProtocolMinor + 1);
+  FrameServer server(
+      snapshot_frame(snapshot_body(protocol)) + change_frame(future) + change_frame(map_change_event("campus", 2)),
+      snapshot_body(protocol), protocol);
+  Subscriber subscriber("127.0.0.1", server.port(), fast_options());  // on_warning is null
+  subscriber.start();
+  const auto events = collect(subscriber, 3);
+  subscriber.stop();
+  EXPECT_EQ(events.size(), 3U);
 }
 
 TEST(Wire, StrictDecodingStillRejectsUnknownAndMissingKeys) {

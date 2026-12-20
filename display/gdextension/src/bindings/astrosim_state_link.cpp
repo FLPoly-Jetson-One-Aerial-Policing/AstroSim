@@ -7,6 +7,8 @@
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -56,7 +58,7 @@ struct Finished {
 /// Everything that belongs to a running link: the event subscriber and the request worker thread.
 struct AstroSimStateLink::Runtime {
   Runtime(const std::string& host, int port)
-      : subscriber(host, port), client(host, port, kRequestTimeout), worker([this] { run(); }) {
+      : subscriber(host, port, subscriber_options()), client(host, port, kRequestTimeout), worker([this] { run(); }) {
     subscriber.start();
   }
 
@@ -72,6 +74,23 @@ struct AstroSimStateLink::Runtime {
 
   Runtime(const Runtime&) = delete;
   Runtime& operator=(const Runtime&) = delete;
+
+  /// The subscriber thread reports warnings here. It must not call Godot, so they wait for poll() on the main thread.
+  stateapi::SubscriberOptions subscriber_options() {
+    stateapi::SubscriberOptions options;
+    options.on_warning = [this](std::string_view message) {
+      const std::lock_guard lock(mutex);
+      warnings.emplace_back(message);
+    };
+    return options;
+  }
+
+  std::vector<std::string> take_warnings() {
+    const std::lock_guard lock(mutex);
+    std::vector<std::string> out(std::move(warnings));
+    warnings.clear();
+    return out;
+  }
 
   void submit(std::int64_t id, stateapi::ChangeRequest request) {
     {
@@ -123,6 +142,7 @@ struct AstroSimStateLink::Runtime {
   std::condition_variable cv;
   std::deque<std::pair<std::int64_t, stateapi::ChangeRequest>> pending;
   std::vector<Finished> finished;
+  std::vector<std::string> warnings;
   bool stopping = false;
   std::thread worker;  ///< Declared last: it starts running as soon as it is constructed.
 };
@@ -231,6 +251,9 @@ void AstroSimStateLink::poll() {
   const std::uint64_t generation = runtime_generation_;
   const auto same_runtime = [&] { return runtime_ && runtime_generation_ == generation; };
   const std::vector<stateapi::SubscriberEvent> events = runtime_->subscriber.drain();
+  for (const std::string& warning : runtime_->take_warnings()) {
+    UtilityFunctions::push_warning("AstroSimStateLink: ", to_godot(warning));
+  }
   for (const stateapi::SubscriberEvent& event : events) {
     if (!same_runtime()) return;
     apply_event(event);

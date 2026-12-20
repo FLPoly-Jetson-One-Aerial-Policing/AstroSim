@@ -244,7 +244,7 @@ The settings classes, the `request_<kind>` methods and the `<section>_changed` s
 
 ## Several displays
 
-The aircraft links only listen, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default). Each `AstroSimStateLink` also holds one event stream open, and the state API allows 16 at a time. Several displays can change the settings; the last accepted change wins.
+The aircraft links only listen, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default). Each `AstroSimStateLink` also holds one event stream open, and the state API allows 16 at a time. `AstroSimStateLink` reports a newer server (an unknown change kind or a different minor version) once with `push_warning`, in the editor's Output panel or the console. Several displays can change the settings; the last accepted change wins.
 
 ## Troubleshooting
 

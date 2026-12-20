@@ -73,11 +73,6 @@ if(NOT TARGET httplib::httplib)
   FetchContent_MakeAvailable(httplib)
 endif()
 
-# Logging for accepted changes.
-if(NOT TARGET astrosim::log)
-  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../log shared/log)
-endif()
-
 find_package(Threads REQUIRED)
 
 add_library(astrosim_stateapi
@@ -91,13 +86,18 @@ target_include_directories(astrosim_stateapi PUBLIC include ${_stateapi_generate
 target_compile_features(astrosim_stateapi PUBLIC cxx_std_20)
 target_link_libraries(astrosim_stateapi
   PUBLIC nlohmann_json::nlohmann_json
-  PRIVATE astrosim::log httplib::httplib Threads::Threads)
+  PRIVATE httplib::httplib Threads::Threads)
 if(WIN32)
   target_link_libraries(astrosim_stateapi PRIVATE ws2_32)
 endif()
 astrosim_stateapi_configure(astrosim_stateapi)
 
 if(ASTROSIM_STATEAPI_BUILD_SERVER)
+  # Logging for accepted changes. Only the server uses it: the client library stays free of <format> (GCC 11).
+  if(NOT TARGET astrosim::log)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../log shared/log)
+  endif()
+
   add_library(astrosim_stateapi_server src/server.cpp)
   add_library(astrosim::stateapi_server ALIAS astrosim_stateapi_server)
   target_include_directories(astrosim_stateapi_server PUBLIC include)

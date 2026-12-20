@@ -193,9 +193,9 @@ The server's limits are `ServerOptions` in `include/astrosim/stateapi/server.hpp
 Rules for a client:
 
 - A different **major**, or a `protocol` that is not `MAJOR.MINOR` (digits only): the client MUST NOT talk to the server. It refuses to connect and reports why: the C++ `Subscriber` pushes a `VersionProblem`, stops retrying and sets `last_error()`; `AstroSimStateLink` always emits `connection_changed(false)` (also when it never connected) and puts the reason in `get_last_error()`; the orchestrator logs a warning and shows the protocol on the dashboard, where the state API does not count as healthy.
-- The same major with a different minor or schema hash: the client continues and logs the difference once (a warning).
+- The same major with a different minor or schema hash: the client continues and reports the difference once (a warning).
 - A client receiving from a server ignores what it does not know and defaults what it lacks. This is what makes a minor bump safe, because a minor bump only adds kinds, and fields that have defaults:
-  - An unknown `kind` in a `change` event is skipped with one warning per kind. The stream stays up; there is no reconnect and no error. An unknown SSE event name is skipped too.
+  - An unknown `kind` in a `change` event is skipped with one warning per kind. The C++ `Subscriber` hands each warning to `SubscriberOptions::on_warning`, which runs on the subscriber thread; the library itself logs nothing, so it does not depend on `shared/log`. `AstroSimStateLink` shows them with `push_warning`. The stream stays up; there is no reconnect and no error. An unknown SSE event name is skipped too.
   - In a `snapshot`, a `reload` and a `change` payload, unknown top-level keys, sections and fields are ignored, and a missing section or field takes its schema default. Known fields are still type-checked and validated, so a wrong type or an out-of-range value is an error.
 - The server stays strict: it decodes every request with no unknown and no missing field (section 3). A request from an older client for a section that gained a field is rejected with `invalid_payload` naming the missing field. Upgrade the clients that send requests along with the server.
 
