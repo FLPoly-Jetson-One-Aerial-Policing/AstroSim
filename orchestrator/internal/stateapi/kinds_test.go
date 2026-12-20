@@ -276,6 +276,24 @@ func TestDispatch(t *testing.T) {
 	}
 }
 
+func TestDecodeChangeLenientActionKindRequiresAnObject(t *testing.T) {
+	const want = "state.reload takes an empty object"
+	for _, payload := range []string{`5`, `"x"`, `null`, `[]`} {
+		_, err := DecodeChangeLenient("state.reload", []byte(payload))
+		if err == nil || err.Error() != want {
+			t.Errorf("lenient state.reload %s: err = %v, want %q", payload, err, want)
+		}
+	}
+	for _, payload := range []string{`{}`, `{"future":1}`} {
+		if _, err := DecodeChangeLenient("state.reload", []byte(payload)); err != nil {
+			t.Errorf("lenient state.reload %s: %v", payload, err)
+		}
+	}
+	if _, err := DecodeChange("state.reload", []byte(`{"future":1}`)); err == nil {
+		t.Error("strict state.reload accepted a member")
+	}
+}
+
 func TestDecodeSettingsLenientIgnoresWhatItDoesNotKnow(t *testing.T) {
 	settings := goldenSettings(t)
 	settings["future"] = map[string]any{"a": 1}

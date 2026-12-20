@@ -220,9 +220,10 @@ def test_lenient_decoders_and_defaults() -> None:
         "func decodeMapSettings(data []byte, lenient bool) (MapSettings, error) {",
         "func defaultWeatherSettings() WeatherSettings {",
         "if err := rejectUnknown(fields, lenient,",
-        "if lenient {\n\t\t\treturn StateReload{}, nil",
+        "if err != nil || (!lenient && len(fields) != 0) {",
     ):
         assert expected in source, expected
+    assert "if lenient {\n\t\t\treturn StateReload{}, nil" not in source
 
 
 def test_pattern_is_skipped_when_the_string_is_too_long() -> None:

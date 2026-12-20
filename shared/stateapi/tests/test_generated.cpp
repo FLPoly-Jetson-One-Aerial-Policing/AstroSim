@@ -23,6 +23,20 @@ json read_golden(const std::string& name) {
 
 }  // namespace
 
+TEST(Generated, LenientActionKindStillRequiresAnObject) {
+  for (const json& bad : {json(5), json("x"), json(nullptr), json::array()}) {
+    const auto strict = change_from_json("state.reload", bad);
+    const auto lenient = change_from_json("state.reload", bad, Decode::Lenient);
+    ASSERT_FALSE(lenient.ok()) << bad.dump();
+    EXPECT_EQ(lenient.error().code, ErrorCode::InvalidPayload);
+    ASSERT_FALSE(strict.ok());
+    EXPECT_EQ(lenient.error().detail, strict.error().detail);
+  }
+  EXPECT_TRUE(change_from_json("state.reload", json::object(), Decode::Lenient).ok());
+  EXPECT_TRUE(change_from_json("state.reload", json{{"future", 1}}, Decode::Lenient).ok());
+  EXPECT_FALSE(change_from_json("state.reload", json{{"future", 1}}).ok());
+}
+
 TEST(Generated, DefaultsAreValid) {
   const Settings settings;
   EXPECT_EQ(settings.map.id, "default");

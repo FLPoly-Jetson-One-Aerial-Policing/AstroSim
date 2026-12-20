@@ -148,7 +148,7 @@ def test_decode_modes() -> None:
     assert "if (mode == Decode::Strict) {" in source
     assert "weather_settings_from_json(*it, mode)" in source
     assert "weather_settings_from_json(payload, mode)" in source
-    assert "mode == Decode::Strict && (!payload.is_object() || !payload.empty())" in source
+    assert "!payload.is_object() || (mode == Decode::Strict && !payload.empty())" in source
 
 
 def test_pattern_is_skipped_when_the_string_is_too_long() -> None:

@@ -422,7 +422,7 @@ def _change_functions(schema: Schema) -> list[str]:
         "  return std::visit([](const auto& kind) { return bumps_revision_kind(kind); }, change);",
         "}\n",
         "Result<Change> change_from_json(std::string_view kind, const nlohmann::json& payload,",
-        "                                [[maybe_unused]] Decode mode) {",
+        "                                Decode mode) {",
     ]
     for k in schema.kinds:
         name = kind_pascal(k.name)
@@ -437,7 +437,7 @@ def _change_functions(schema: Schema) -> list[str]:
         else:
             message = cpp_string(f"{k.name} takes an empty object")
             out += [
-                "    if (mode == Decode::Strict && (!payload.is_object() || !payload.empty())) {"
+                "    if (!payload.is_object() || (mode == Decode::Strict && !payload.empty())) {"
             ]
             out += [f"      return Error{{ErrorCode::InvalidPayload, {message}}};"]
             out += ["    }", f"    return Change{{{name}{{}}}};"]

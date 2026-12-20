@@ -381,11 +381,8 @@ def _decode_change(schema: Schema) -> list[str]:
         else:
             message = go_string(f"{k.name} takes an empty object")
             out += [
-                "\t\tif lenient {",
-                f"\t\t\treturn {name}{{}}, nil",
-                "\t\t}",
                 '\t\tfields, err := decodeObject(payload, "payload")',
-                "\t\tif err != nil || len(fields) != 0 {",
+                "\t\tif err != nil || (!lenient && len(fields) != 0) {",
                 f"\t\t\treturn nil, errors.New({message})",
                 "\t\t}",
                 f"\t\treturn {name}{{}}, nil",

@@ -344,11 +344,8 @@ func decodeChange(kind string, payload []byte, lenient bool) (Change, error) {
 		}
 		return MapSet{Value: value}, nil
 	case "state.reload":
-		if lenient {
-			return StateReload{}, nil
-		}
 		fields, err := decodeObject(payload, "payload")
-		if err != nil || len(fields) != 0 {
+		if err != nil || (!lenient && len(fields) != 0) {
 			return nil, errors.New("state.reload takes an empty object")
 		}
 		return StateReload{}, nil
