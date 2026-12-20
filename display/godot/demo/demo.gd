@@ -1,10 +1,12 @@
 extends Node3D
-## Demo: shows the link status and the latest engine state, and keeps the camera on the aircraft.
+## Demo: shows the link status and the latest engine state, keeps the camera on the aircraft, and shows the current map.
 
 @onready var link: AstroSimEngineLink = $AstroSimEngineLink
 @onready var aircraft: AstroSimAircraft = $Aircraft
 @onready var camera: Camera3D = $Camera3D
 @onready var label: Label = $Label
+@onready var state_link: AstroSimStateLink = $AstroSimStateLink
+@onready var map_label: Label = $MapLabel
 
 var _offset := Vector3(0, 6, 14)
 
@@ -18,3 +20,7 @@ func _process(_delta: float) -> void:
 		text += "position: %s\n" % s.position
 		text += "engine_ok: %s  control_active: %s  deadman_tripped: %s" % [s.engine_ok, s.control_active, s.deadman_tripped]
 	label.text = text
+	map_label.text = "map: %s (state API %s)" % [
+		state_link.get_settings().map.id,
+		"connected, revision %d" % state_link.get_revision() if state_link.is_connected_to_state() else "waiting...",
+	]

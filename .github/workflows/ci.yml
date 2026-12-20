@@ -72,6 +72,47 @@ jobs:
           CONTAINER_RUNTIME: docker
         run: bash tools/lint.sh
 
+  # Strict Python gate for the state API code generator (shared/stateapi/codegen): black, ruff, mypy,
+  # pytest with a coverage floor, then the generated outputs must match what is committed.
+  stateapi-codegen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The emitter tests compile the generated Go with go vet, and gofmt checks its output.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: orchestrator/go.mod
+          # The module has no dependencies, so there is no go.sum to key a cache on.
+          cache: false
+      - name: Install
+        working-directory: shared/stateapi/codegen
+        run: python3 -m pip install '.[dev]'
+      - name: black
+        working-directory: shared/stateapi/codegen
+        run: black --check .
+      - name: ruff
+        working-directory: shared/stateapi/codegen
+        run: ruff check .
+      - name: mypy
+        working-directory: shared/stateapi/codegen
+        run: mypy --strict astrosim_stateapi_codegen generate.py tests
+      - name: pytest
+        working-directory: shared/stateapi/codegen
+        run: python3 -X dev -W error -m pytest
+      - name: Generated outputs are up to date
+        run: python3 -I shared/stateapi/codegen/generate.py --schema shared/stateapi/schema/kinds.toml --docs shared/stateapi/STATE_API.md --testdata-out shared/stateapi/testdata --go-out orchestrator/internal/stateapi/kinds_gen.go --check
+      - name: Generated Go is gofmt-clean
+        run: |
+          unformatted="$(gofmt -l orchestrator/internal/stateapi/kinds_gen.go)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on: $unformatted" >&2
+            exit 1
+          fi
+
   # gofmt, vet, staticcheck and the Linux race-detector tests, then the cross-compiled binaries.
   # Pull requests get a dev binary (no registry, never downloads images). Pushes get a
   # release-flavoured binary that embeds the image repository and tag; they also build a dev
@@ -164,6 +205,9 @@ jobs:
       GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Install Ninja
         run: |
           sudo apt-get update
@@ -190,6 +234,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
       # The first import of a project with a GDExtension writes the cache and then crashes at
       # exit (a known Godot 4.5 issue), so it runs twice and only the second run has to pass.
+      # The live state API checks are skipped here; the display-live job runs them.
       - name: Smoke test in headless Godot
         env:
           GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
@@ -204,6 +249,61 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The live state API checks of the display smoke test. The display job ships the addon and
+  # runs on ubuntu-22.04, whose GCC 11 has no C++20 <format>; the state API server needs it, so
+  # the server is built and run here on ubuntu-24.04. Nothing from this job is shipped.
+  display-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5-stable/Godot_v4.5-stable_linux.x86_64.zip
+      GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ninja-build
+      - name: Build and install the extension
+        working-directory: display/gdextension
+        run: |
+          cmake --preset linux-debug
+          cmake --build --preset linux-debug
+          cmake --install build/linux-debug
+      - name: Download Godot
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
+          echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
+      # The smoke test talks to a real state API server, built here on the host (the generated code
+      # needs Python 3.12 from the step above). Its tests already run in the images job.
+      - name: Build the state API server
+        run: |
+          cmake -S stateapi-container -B "$RUNNER_TEMP/stateapi-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DASTROSIM_STATEAPI_CONTAINER_BUILD_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/stateapi-build"
+      # The first import of a project with a GDExtension writes the cache and then crashes at
+      # exit (a known Godot 4.5 issue), so it runs twice and only the second run has to pass.
+      # The server runs in the background and is killed when the step ends, whatever its result.
+      - name: Smoke test in headless Godot
+        env:
+          GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
+          ASTROSIM_STATEAPI_BIND: 127.0.0.1
+          ASTROSIM_STATEAPI_PORT: "8767"
+          ASTROSIM_STATEAPI_SMOKE: 127.0.0.1:8767
+          ASTROSIM_STATEAPI_SMOKE_BIN: ${{ runner.temp }}/stateapi-build/astrosim-stateapi
+        run: |
+          "$ASTROSIM_STATEAPI_SMOKE_BIN" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          "$GODOT" --headless --path display/godot --import || true
+          "$GODOT" --headless --path display/godot --import
+          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+
   # The display bridge on Windows: the extension must build with MSVC and both templates must
   # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
   display-windows:
@@ -215,6 +315,9 @@ jobs:
         working-directory: display/gdextension
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Build and install the extension
         run: |
           for preset in windows-debug windows-release; do
@@ -232,7 +335,7 @@ jobs:
 
   # Builds each image. The C++ unit tests (under ASan and UBSan) run inside the Dockerfile's
   # build stage, so a failing test fails this job, exactly as it does locally. The built
-  # image is saved for the smoke jobs. The check names are "images (engine)" and "images (fc)".
+  # image is saved for the smoke jobs. The check names are "images (engine)", "images (fc)" and "images (state)".
   images:
     needs: meta
     runs-on: ubuntu-latest
@@ -244,12 +347,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [engine, fc]
+        name: [engine, fc, state]
         include:
           - name: engine
             dockerfile: gazebo-container/Dockerfile
           - name: fc
             dockerfile: fc-container/Dockerfile
+          - name: state
+            dockerfile: stateapi-container/Dockerfile
     env:
       IMAGE: astrosim-${{ matrix.name }}
       REGISTRY_IMAGE: ${{ needs.meta.outputs.image_repository }}/astrosim-${{ matrix.name }}
@@ -334,8 +439,8 @@ jobs:
       - name: Load the images into podman
         run: |
           # A docker-saved image loads under a docker.io name; podman only finds the short
-          # names "astrosim-engine" and "astrosim-fc" under localhost/, so tag them explicitly.
-          for name in engine fc; do
+          # names "astrosim-engine", "astrosim-fc" and "astrosim-state" under localhost/, so tag them explicitly.
+          for name in engine fc state; do
             loaded="$(zstd -dc "images/astrosim-$name.tar.zst" | podman load | sed -n 's/^Loaded image[^:]*: //p' | tail -n 1)"
             [ -n "$loaded" ] || { echo "podman load printed no image name for $name" >&2; exit 1; }
             podman tag "$loaded" "localhost/astrosim-$name:latest"
@@ -372,7 +477,7 @@ jobs:
           merge-multiple: true
       - name: Load the images into docker
         run: |
-          for name in engine fc; do
+          for name in engine fc state; do
             zstd -dc "images/astrosim-$name.tar.zst" | docker load
           done
           docker images
@@ -386,7 +491,7 @@ jobs:
   # The downloadable archives, once every gate that applies to pull requests has passed
   # (smoke-docker is deliberately not one of them yet).
   package:
-    needs: [meta, lint, orchestrator, orchestrator-windows, images, smoke]
+    needs: [meta, lint, stateapi-codegen, orchestrator, orchestrator-windows, images, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -409,7 +514,7 @@ jobs:
   # The Godot addon archive, once both platforms' display jobs have passed. The zip root holds
   # addons/astrosim/, so users unzip it at the root of their Godot project.
   display-package:
-    needs: [meta, display, display-windows]
+    needs: [meta, display, display-live, display-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -444,7 +549,7 @@ jobs:
 
   # The end-user path: a release-flavoured binary on a machine with no images and no login
   # downloads them from GHCR by itself. It runs against the images just pushed as
-  # sha-<sha7>, before anything is promoted. Until the packages are made public this fails
+  # sha-<sha7>, before anything is promoted. It fails if a package is not public
   # (anonymous pulls are refused), which is the check working; see docs/releasing.md.
   smoke-pull:
     if: github.event_name == 'push'
@@ -510,7 +615,7 @@ jobs:
           PROMOTE_TAGS: ${{ needs.meta.outputs.promote_tags }}
         run: |
           read -ra tags <<<"$PROMOTE_TAGS"
-          for name in engine fc; do
+          for name in engine fc state; do
             args=()
             for tag in "${tags[@]}"; do
               args+=(--tag "$REPOSITORY/astrosim-$name:$tag")

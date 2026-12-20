@@ -8,3 +8,8 @@
 # Godot display project
 display/godot/.godot/
 display/godot/addons/astrosim/bin/
+
+# State API generator
+__pycache__/
+*.egg-info/
+.coverage

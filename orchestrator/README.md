@@ -1,7 +1,7 @@
 # AstroSim orchestrator
 
 The operational dashboard and orchestrator: one program, `astrosim`, that starts, supervises and stops the simulation
-containers (physics engine and flight computer) and serves a small web page with a Start/Stop button and the status of
+containers (physics engine, flight computer and state API) and serves a small web page with a Start/Stop button and the status of
 each part. It checks for a container runtime and the images, launches the containers in the right order, watches that
 they are healthy, restarts them when they fail, and removes them when you quit.
 
@@ -13,7 +13,7 @@ interface is a separate piece and is not part of this program.
 
 There are two ways to get going. Either way you need Podman or Docker installed and running.
 
-**From a release build.** A release build of `astrosim` (the one CI publishes) knows where its two images are
+**From a release build.** A release build of `astrosim` (the one CI publishes) knows where its three images are
 published and downloads them itself.
 
 1. Install Podman or Docker, and download and unpack the `astrosim` archive for your system.
@@ -24,13 +24,14 @@ published and downloads them itself.
 
 **From source.** A development build uses images you build yourself, and never downloads anything.
 
-1. Build the orchestrator and the two images once (needs a Linux machine with Podman or Docker; see
+1. Build the orchestrator and the three images once (needs a Linux machine with Podman or Docker; see
    [Building and testing](#building-and-testing)):
 
    ```sh
    orchestrator/build.sh
    podman build -t astrosim-engine -f gazebo-container/Dockerfile .
    podman build -t astrosim-fc -f fc-container/Dockerfile .
+   podman build -t astrosim-state -f stateapi-container/Dockerfile .
    ```
 
 2. Run `./astrosim` from the repository root (or `astrosim.exe`). The dashboard opens in your browser at
@@ -78,7 +79,7 @@ Booleans in environment variables use Go's syntax (`1`, `true`, `0`, `false`). U
 JSON key: a setting left in the environment or a file would turn every launch into a cleanup. `--cleanup` and `--prune`
 cannot be combined with `--autostart`, whether that comes from the flag, the environment or the file.
 
-Per-component overrides can only be set in the JSON file, under `components`, keyed by component ID (`engine`, `fc`).
+Per-component overrides can only be set in the JSON file, under `components`, keyed by component ID (`engine`, `fc`, `state`).
 They adjust a built-in component; they cannot define a new one. Zero or missing values keep the built-in setting:
 
 ```json
@@ -114,8 +115,8 @@ Each component runs from a container image. Which image that is depends on how `
 
 | Build | Image references | Downloaded? |
 |-|-|-|
-| Development (`orchestrator/build.sh`) | `astrosim-engine`, `astrosim-fc`: the images you built locally | Never |
-| Release (`ASTROSIM_IMAGE_REPOSITORY` and `ASTROSIM_IMAGE_TAG` set, see [Building and testing](#building-and-testing)) | `<repository>/astrosim-engine:<tag>`, `<repository>/astrosim-fc:<tag>` | When missing |
+| Development (`orchestrator/build.sh`) | `astrosim-engine`, `astrosim-fc`, `astrosim-state`: the images you built locally | Never |
+| Release (`ASTROSIM_IMAGE_REPOSITORY` and `ASTROSIM_IMAGE_TAG` set, see [Building and testing](#building-and-testing)) | `<repository>/astrosim-engine:<tag>`, `<repository>/astrosim-fc:<tag>`, `<repository>/astrosim-state:<tag>` | When missing |
 
 The repository and tag are fixed into the binary with `-ldflags "-X main.imageRepository=... -X main.imageTag=..."`,
 so a release always downloads exactly the images it was tested with. `astrosim --version` shows them in its `images`
@@ -159,8 +160,8 @@ When several images fail, the most actionable code wins, in the order `pull_no_s
 `pull_not_found`, `pull_network`, `pull_failed`; `reason.detail` lists each image with its message. The orchestrator
 then waits before trying again, so a missing network does not make it hammer the registry: 15 s, 30 s, 1 min, 2 min,
 and 5 min from then on. The 5 s checks go on meanwhile and keep showing the same reason. Pressing **Stop** and then
-**Start** retries at once, and a success starts the count over. Because both images are downloaded in parallel, one
-can arrive while the other fails; the one that arrived is kept.
+**Start** retries at once, and a success starts the count over. Because the images are downloaded in parallel, some
+can arrive while another fails; the ones that arrived are kept.
 
 **Logs.** In the [session logs](#logs), each component whose image is downloaded gets `==== pull <image> ====`, every
 progress line, and then `==== pull done in 3m12s ====` (or `pull failed: ...`, or `pull cancelled`) in its own file
@@ -291,28 +292,32 @@ panel suggests attaching it to a problem report.
 **`bridge` (default, all operating systems).** The orchestrator creates a user network named `astrosim`, labelled
 `astrosim.managed=true`, and keeps it between runs (remove it with `--prune`). Each
 container gets a network alias equal to its component ID, so the flight computer reaches the engine as `engine`. The
-engine's UDP port 8765 and the flight computer's 8766 are published on `--publish-addr` (`127.0.0.1` by default), and
-the orchestrator checks health through those published ports from the host.
+engine's UDP port 8765, the flight computer's 8766 and the state API's TCP port 8767 are published on `--publish-addr`
+(`127.0.0.1` by default), and the orchestrator checks health through those published ports from the host.
 
 **`host` (Linux only).** The containers share the host's network, with no network alias or published ports; the flight
 computer reaches the engine on `127.0.0.1`. Use it if UDP through the published ports is slow or unreliable, as can
 happen with rootless Podman. Caveats:
 
-- The ports of everything in the containers become host ports. Besides 8765 and 8766 this includes PX4's 4560 (TCP,
+- `--publish-addr` does not apply. The state API listens on `127.0.0.1` only, because the orchestrator and the other
+  components reach it there and it has no authorisation yet. For a display on another machine, use bridge mode with
+  `--publish-addr`.
+- The ports of everything in the containers become host ports. Besides 8765, 8766 and 8767 this includes PX4's 4560 (TCP,
   simulator link), 14540 and 14580 (MAVLink) and others. Anything else on the host using those ports clashes, and the
-  startup check only looks at ports 8765 and 8766.
+  startup check only looks at the published ports 8765, 8766 (UDP) and 8767 (TCP).
 - Gazebo's transport would otherwise find other Gazebo programs on the machine. In host mode the engine is given
   `GZ_PARTITION=astrosim` and `GZ_IP=127.0.0.1` to keep it to itself. See
   [Known limitations](#known-limitations--unverified).
 
 Containers are named `astrosim-<id>` and labelled `astrosim.managed=true`, plus `astrosim.session`,
-`astrosim.component` and `astrosim.group`. Containers you start by hand (named `engine` and `fc`, as in the top-level
+`astrosim.component` and `astrosim.group`. Containers you start by hand (named `engine`, `fc` and `state`, as in the top-level
 README) are never touched, but if they hold the ports, the check reports `port_busy`.
 
 ## Restart policy
 
 If a container exits or stops responding, the engine and flight computer are restarted together (the PX4 autopilot
-cannot survive the engine's clock restarting, and the flight computer's script runs on the engine's clock). The status
+cannot survive the engine's clock restarting, and the flight computer's script runs on the engine's clock). The state
+API restarts alone: it has no dependencies and other parts reconnect to it. The status
 shows `recovering`. There are up to `--restart-max` (default 3) consecutive attempts, with a 2 s, 5 s and then 10 s
 wait. The count resets after 2 minutes of stable running. After the last attempt the phase becomes `failed` with the
 reason `restart_limit` and the last log lines, and you can press Start again.
@@ -323,8 +328,19 @@ permanent failure, which retrying cannot fix: a container exiting with status 2 
 image still goes to `failed`. An image deleted between the check and the launch is such a failure even for a release
 build, which would otherwise download it: pressing Start again re-checks and downloads it.
 
-A component that does not become ready in its ready timeout (engine 60 s, flight computer 90 s) counts as a failure.
+A component that does not become ready in its ready timeout (engine 60 s, flight computer 90 s, state API 30 s) counts as a failure.
 The first start took about 5 s to the engine and about 7 s to the whole stack on the test machine.
+
+## State API event stream
+
+Besides probing `GET /v1/health` on the `state` container, the orchestrator follows its server-sent event stream
+(`/v1/events`) for as long as it runs, not only while the stack is up. While the container is stopped it retries with a
+backoff (250 ms doubling to 5 s); the first loss after a working connection is logged at `info`, every other failed
+attempt at `debug`. A stream with no event or ping for 45 s is treated as dead, and an event over 1 MiB drops the
+connection. A server with a different protocol major is logged once as a warning and ignored. Every change is logged at
+`debug` and handed to the typed handlers of `internal/stateapi`, which are not set yet; they are where reactions to
+state changes will plug in. A snapshot with a different epoch from the previous one (the state API restarted) is
+treated as a reload, logged at `info`.
 
 ## Single instance and lock file
 
@@ -419,7 +435,7 @@ The snapshot (all keys camelCase; lists are `[]`, never `null`):
   the allowed hosts, so other machines can use the dashboard by name or address. A DNS alias that is neither is
   rejected.
 - The container runtime itself (Docker or Podman) gives whoever controls it control of the machine. The orchestrator
-  only runs the two configured images.
+  only runs the three configured images.
 
 ## Building and testing
 
@@ -430,13 +446,13 @@ orchestrator/build.sh          # binaries in build/orchestrator/
 orchestrator/build.sh --test   # gofmt, go vet, staticcheck and go test -race only
 ```
 
-A plain build is a development build: the components use the locally built `astrosim-engine` and `astrosim-fc`
-images, which are never downloaded. A release build also names the registry its images are published in. Set both
+A plain build is a development build: the components use the locally built `astrosim-engine`, `astrosim-fc` and
+`astrosim-state` images, which are never downloaded. A release build also names the registry its images are published in. Set both
 `ASTROSIM_IMAGE_REPOSITORY` (for example `ghcr.io/flpoly-jetson-one-aerial-policing`, lowercase) and
 `ASTROSIM_IMAGE_TAG` (for example `0.1.0`), or neither; `build.sh` refuses only one. They become the `IMAGE_REPOSITORY`
 and `IMAGE_TAG` build arguments of `build.Dockerfile`, and the binary then uses
-`<repository>/astrosim-engine:<tag>` and `<repository>/astrosim-fc:<tag>`. `astrosim --version` prints a second line,
-`images <engine image> <fc image>`, for release builds only. A `components.<id>.image` setting in the JSON file still
+`<repository>/astrosim-engine:<tag>`, `<repository>/astrosim-fc:<tag>` and `<repository>/astrosim-state:<tag>`.
+`astrosim --version` prints a second line, `images <engine image> <fc image> <state image>`, for release builds only. A `components.<id>.image` setting in the JSON file still
 overrides the image. `ASTROSIM_VERSION` replaces the `git describe` version the binary reports. See
 [Images and downloads](#images-and-downloads) for what a release build does with its images.
 
@@ -457,9 +473,9 @@ check also needs util-linux `script` and is skipped without it), and exits non-z
 45 s.
 
 With `ASTROSIM_SMOKE_PULL=1` it first tests the download path. That needs a release build (`ASTROSIM_BIN` pointing at
-one), because it reads the image names from `--version`. It removes those two images, starts the orchestrator
+one), because it reads the image names from `--version`. It removes those three images, starts the orchestrator
 without `--autostart`, and checks that the startup check is `downloading`, that Stop cancels it
-(`pull_cancelled`), that Start downloads again and reaches `running`, that both images are then present and that
+(`pull_cancelled`), that Start downloads again and reaches `running`, that all three images are then present and that
 the log has the `pull` markers. Everything else then runs as before. CI runs it on a runner that is logged out of the
 registry, with the images not present locally, so it sees what a new user sees. Expect it to download the images in
 full: the engine alone is about 1.6 GB.
@@ -469,9 +485,10 @@ full: the engine alone is about 1.6 GB.
 ```
 cmd/astrosim/            main: wiring and signals; version.go holds the -ldflags version
 internal/component/      generic component model: Definition, ports, dependencies, StackContext
-internal/components/     registry.go lists every component; engine/ and fc/ define the two we have; images.go
+internal/components/     registry.go lists every component; engine/, fc/ and stateapi/ define the three we have; images.go
                          applies a release build's image repository and tag
 internal/health/         health probes and the Monitor (ready / unhealthy edges)
+internal/stateapi/        generated state API types and the event-stream Subscriber (see below)
 internal/wire/           byte-exact decoders for the engine and FC protocols
 internal/runtime/        podman and docker behind one interface, detection, a fake for tests
 internal/supervisor/     pure state machine: start order, image downloads, restarts, teardown
@@ -494,7 +511,7 @@ add one, touch only these files:
 
 1. `internal/components/<name>/<name>.go`: a `Definition()` function returning a `component.Definition` (ID, display
    name, description, image, build hint, ports, environment, dependencies, restart group, health probe, timeouts).
-   The probe is usually a `health.UDPSubscribe` with your own classify function that turns a packet into facts and a
+   The probe is usually a `health.UDPSubscribe` (or `health.HTTPGet` for an HTTP endpoint, as `stateapi/` does) with your own classify function that turns a packet into facts and a
    healthy flag. Copy `engine/` or `fc/`.
 2. Optional, if it speaks a new binary protocol: `internal/wire/<name>.go` with the decoder, and golden-vector tests
    against files from `shared/proto/testdata`.
@@ -546,7 +563,7 @@ add one, touch only these files:
   downloads (`docker_pull_*.log`) are written from Docker's documented messages, not captured, as is Podman's
   out-of-disk one; the other Podman fixtures are real captures. An unrecognised message is reported as `pull_failed`.
 - **GHCR's "not found" and "denied" are ambiguous.** A package that does not exist, or is private, can answer
-  "denied" instead of "not found", so `pull_denied` can really mean a missing or not yet public package.
+  "denied" instead of "not found", so `pull_denied` can really mean a missing or private package.
 - **No byte progress for downloads.** Only the elapsed time and the runtime's latest line are shown (see
   [Images and downloads](#images-and-downloads)).
 - **Image availability depends on CI.** Whether images for arm64 or for macOS exist depends on what CI publishes;

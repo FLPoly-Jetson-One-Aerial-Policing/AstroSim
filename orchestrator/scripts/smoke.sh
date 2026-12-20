@@ -3,11 +3,11 @@
 #
 #   orchestrator/scripts/smoke.sh
 #
-# Needs the astrosim-engine and astrosim-fc images (see the top-level README)
+# Needs the astrosim-engine, astrosim-fc and astrosim-state images (see the top-level README)
 # and a built orchestrator (orchestrator/build.sh). It checks that
 #
 #   1. a fresh start reaches the "running" phase with every component ready,
-#   2. killing the engine is recovered from (both containers are relaunched),
+#   2. killing the engine is recovered from (the engine and flight computer are relaunched),
 #   3. POST /api/v1/stop leaves no managed containers,
 #   4. SIGINT after a second start exits the process and leaves none,
 #   5. SIGTERM does the same,
@@ -25,7 +25,7 @@
 #
 # With ASTROSIM_SMOKE_PULL=1 it first exercises the download of the images,
 # which needs a release build (one that prints an "images" line for --version):
-# it removes the build's two images, then checks that the startup check
+# it removes the build's three images, then checks that the startup check
 # downloads them, that Stop cancels the download, and that Start downloads
 # them again and reaches "running". Everything else then runs as above. Run it
 # where the registry is reachable without credentials, as an end user's machine
@@ -141,12 +141,12 @@ phase() { status | grep -o '"phase":"[a-z]*"' | head -n 1 | sed 's/.*:"\(.*\)"/\
 # ready_count prints how many components are in the ready state.
 ready_count() { status | grep -o '"state":"ready"' | wc -l; }
 
-# wait_running waits up to $1 seconds for the running phase with both
+# wait_running waits up to $1 seconds for the running phase with all three
 # components ready.
 wait_running() {
     local deadline=$((SECONDS + $1))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        if [ "$(phase)" = running ] && [ "$(ready_count)" -ge 2 ]; then return 0; fi
+        if [ "$(phase)" = running ] && [ "$(ready_count)" -ge 3 ]; then return 0; fi
         sleep 1
     done
     return 1
@@ -252,7 +252,7 @@ fi
 # 1. Start.
 start_orchestrator --autostart
 if wait_running 180; then
-    pass "start: running with both components ready after about ${SECONDS}s"
+    pass "start: running with all three components ready after about ${SECONDS}s"
 else
     fail "start: not running within 180 s (phase=$(phase))"
     exit 1
@@ -269,7 +269,7 @@ fi
 old_id="$("$runtime" inspect --format '{{.Id}}' astrosim-engine)"
 "$runtime" kill astrosim-engine >/dev/null
 # The orchestrator may not have noticed the exit yet, so "running" alone proves nothing: wait
-# until a new engine container exists and the run is running again with both parts ready.
+# until a new engine container exists and the run is running again with every part ready.
 recovered=false
 deadline=$((SECONDS + 180))
 while [ "$SECONDS" -lt "$deadline" ]; do
@@ -383,7 +383,7 @@ start_orchestrator --autostart
 if wait_running 180; then
     if "$bin" --cleanup >/dev/null 2>&1; then
         fail "cleanup while running: expected a refusal"
-    elif [ "$(phase)" = running ] && [ "$(managed | wc -l)" -ge 2 ]; then
+    elif [ "$(phase)" = running ] && [ "$(managed | wc -l)" -ge 3 ]; then
         pass "cleanup while running: refused and the session is intact"
     else
         fail "cleanup while running: the session was disturbed (phase=$(phase))"
@@ -393,7 +393,7 @@ if wait_running 180; then
     killed_folders="$(folders | wc -l)"
     killed_zips="$(zips | wc -l)"
     running="$("$runtime" ps --filter label=astrosim.managed=true --format '{{.Names}}' | wc -l)"
-    if [ "$running" -ge 2 ]; then
+    if [ "$running" -ge 3 ]; then
         pass "kill -9: containers keep running (expected: abnormal exit)"
     else
         fail "kill -9: expected the containers to remain, found $running running"

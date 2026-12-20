@@ -1,0 +1,67 @@
+# The only hand-written definition of the state API message catalogue.
+# Everything else (C++, Godot, Go, docs tables, golden tests) is generated from this file by
+# codegen/generate.py. Names are snake_case; wire names are derived by the generator.
+
+protocol = "1.0"
+
+[sections.map]
+description = "Which map the simulation loads."
+godot_class = "AstroSimMapSettings"
+
+[[sections.map.fields]]
+name = "id"
+type = "string"
+description = "Identifier of the map to load."
+default = "default"
+example = "campus"
+pattern = "^[a-z0-9_-]+$"
+max_len = 64
+
+[sections.weather]
+description = "Wind conditions applied to the simulated world."
+godot_class = "AstroSimWeather"
+
+[[sections.weather.fields]]
+name = "wind_speed_mps"
+type = "float"
+description = "Mean wind speed."
+unit = "m/s"
+min = 0
+max = 60
+default = 0.0
+example = 7.5
+
+[[sections.weather.fields]]
+name = "wind_from_deg"
+type = "float"
+description = "Direction the wind blows from, clockwise from north."
+unit = "deg"
+min = 0
+max = 360
+default = 0.0
+example = 270.0
+
+[[sections.weather.fields]]
+name = "gust_speed_mps"
+type = "float"
+description = "Peak gust speed."
+unit = "m/s"
+min = 0
+max = 60
+default = 0.0
+example = 12.0
+
+[[kinds]]
+name = "map.set"
+description = "Replace the map settings."
+replaces = "map"
+
+[[kinds]]
+name = "weather.set"
+description = "Replace the weather settings."
+replaces = "weather"
+
+[[kinds]]
+name = "state.reload"
+description = "Rebroadcast the full state to every subscriber without changing any setting."
+action = "reload"

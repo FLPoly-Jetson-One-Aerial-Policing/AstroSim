@@ -1,0 +1,16 @@
+{
+  "epoch": "golden-epoch",
+  "protocol": "1.0",
+  "revision": 0,
+  "schemaHash": "f9a9931a0fb0446be3ede947b8ec0fa0ddcef3a07315cccfebb7588c8c8789ae",
+  "settings": {
+    "map": {
+      "id": "default"
+    },
+    "weather": {
+      "gustSpeedMps": 0.0,
+      "windFromDeg": 0.0,
+      "windSpeedMps": 0.0
+    }
+  }
+}

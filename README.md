@@ -12,6 +12,7 @@ AstroSim is a flight simulator for the **Jetson ONE**, a single-seat electric ai
 | Flight computer | Turns the pilot's controls into motor commands, as the real aircraft's onboard computer does | **Working, temporary inputs**: runs the open-source PX4 autopilot behind a generic flight computer interface, with two flight modes (GPS hold and no-GPS hold, both steered by tilt angle). The pilot's controls are a script and the sensors are computed from the engine's true state; both are stopgaps |
 | Startup dashboard | Starts and stops the simulation from a web page and shows whether each part is running | **Working** |
 | Display | Shows the aircraft and the world, on a screen or in a VR headset | **In progress**: a Godot 4.5 add-on in `display/` that feeds the aircraft's position and flight data into a Godot project |
+| State API | Holds the simulation settings, such as the map and the weather, and passes changes on to the other parts. The display and, later, the trainer tools ask it for a change | **Working**: holds settings and passes changes on; nothing applies them yet |
 | Aircraft model | The simulated Jetson ONE: size, weight, motor positions | Generated from an aircraft data file (best-guess values; to be replaced with manufacturer data) |
 
 ## How it fits together
@@ -22,9 +23,16 @@ Pilot["Pilot controls"] --> FC["Flight computer"]
 FC -- "power for each of the 8 motors" --> Physics["Physics engine"]
 Physics -- "position, speed, orientation" --> Display
 FC -- "flight data: mode, GPS, altitude, attitude" --> Display
+Display -- "change requests" --> State["State API"]
+Trainer["Trainer tools"] -- "change requests" --> State
+State -- "changes" --> Orchestrator
+State -. "changes (later)" .-> Physics
+State -. "changes (later)" .-> FC
 ```
 
-A small program called the orchestrator starts the physics engine and the flight computer, watches that they stay healthy, restarts them if they fail, and shows their status on a web page (the dashboard).
+A small program called the orchestrator starts the physics engine, the flight computer and the state API, watches that they stay healthy, restarts them if they fail, and shows their status on a web page (the dashboard).
+
+The state API is the one place where the simulator's settings, such as which map is loaded and how the wind blows, are kept. The display and, later, the trainer tools ask it to change a setting; it checks the request, remembers the new value and tells every other part. Today it only keeps and announces the settings: the physics engine and the flight computer do not yet act on them. How it works and how to add a new kind of setting: [shared/stateapi/STATE_API.md](shared/stateapi/STATE_API.md).
 
 Each part is a separate program that talks to the others over a local network connection. This means:
 - Any part can be replaced without touching the others. For example, PX4 can later be swapped for the real Jetson flight computer.
@@ -39,7 +47,7 @@ You need Docker or Podman installed and running, and an internet connection the 
 3. Press **Start**.
 4. Watch the list of parts. Each shows a status:
    - **Starting**: the part is launching and not ready yet.
-   - **Ready**: the part is working. When both are ready the page says the simulation is running.
+   - **Ready**: the part is working. When all of them are ready the page says the simulation is running.
    - **Recovering**: something stopped working and AstroSim is restarting it. This usually fixes itself within a few seconds.
    - **Failed**: AstroSim gave up. Open the details on the page to see what went wrong, then press **Start** to try again.
    - **Downloading**: the simulator parts are being downloaded, as above. If the download fails (for example there is no internet), the page says why and tries again by itself.

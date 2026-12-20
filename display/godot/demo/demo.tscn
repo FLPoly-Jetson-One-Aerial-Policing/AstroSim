@@ -16,6 +16,8 @@ script = ExtResource("1")
 
 [node name="AstroSimEngineLink" type="AstroSimEngineLink" parent="."]
 
+[node name="AstroSimStateLink" type="AstroSimStateLink" parent="."]
+
 [node name="Aircraft" type="AstroSimAircraft" parent="."]
 link = NodePath("../AstroSimEngineLink")
 
@@ -40,3 +42,9 @@ offset_left = 12.0
 offset_top = 12.0
 offset_right = 400.0
 offset_bottom = 120.0
+
+[node name="MapLabel" type="Label" parent="."]
+offset_left = 12.0
+offset_top = 130.0
+offset_right = 400.0
+offset_bottom = 160.0

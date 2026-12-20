@@ -16,12 +16,15 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           { "context": "lint", "integration_id": 15368 },
+          { "context": "stateapi-codegen", "integration_id": 15368 },
           { "context": "orchestrator", "integration_id": 15368 },
           { "context": "orchestrator-windows", "integration_id": 15368 },
           { "context": "display", "integration_id": 15368 },
+          { "context": "display-live", "integration_id": 15368 },
           { "context": "display-windows", "integration_id": 15368 },
           { "context": "images (engine)", "integration_id": 15368 },
           { "context": "images (fc)", "integration_id": 15368 },
+          { "context": "images (state)", "integration_id": 15368 },
           { "context": "smoke", "integration_id": 15368 },
           { "context": "package", "integration_id": 15368 }
         ]

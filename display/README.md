@@ -2,7 +2,7 @@
 
 An addon that connects a Godot 4.5 project to the AstroSim simulator. It gives your project the aircraft's position, orientation, velocities and motor speeds (from the physics engine) and the flight computer's avionics: attitude, altitude, speeds, flight mode, GPS, battery and warnings. You add a node, and the aircraft moves. You do not need to know how the simulator works inside.
 
-The addon is read-only: it listens to the simulator and never controls the aircraft.
+The addon also reads and changes the simulator's settings, such as the map and the weather, through the state API (the `AstroSimStateLink` node). It never controls the aircraft itself.
 
 ## Install
 
@@ -46,6 +46,39 @@ func _on_telemetry(t: AstroSimFcTelemetry) -> void:
     if t.sensors_synthesized or t.pilot_spoofed:
         $TestDataLabel.show()
 ```
+
+## Quick start C: read and change the settings
+
+Add an `AstroSimStateLink` node. It connects to the state API (TCP port 8767 on `127.0.0.1` by default), keeps the current settings and tells you when they change.
+
+```gdscript
+extends Node
+
+@onready var state: AstroSimStateLink = $AstroSimStateLink
+
+func _ready() -> void:
+    state.connection_changed.connect(func(connected): print("state API connected: ", connected))
+    state.map_changed.connect(_on_map_changed)
+    state.weather_changed.connect(func(weather, revision, source): print("wind: ", weather.wind_speed_mps, " m/s"))
+    state.state_reloaded.connect(func(settings): print("everything was reloaded, map: ", settings.map.id))
+    state.request_finished.connect(_on_request_finished)
+
+func _on_map_changed(map: AstroSimMapSettings, revision: int, source: String) -> void:
+    print("map is now ", map.id, " (revision ", revision, ", changed by ", source, ")")
+
+func make_it_windy() -> void:
+    var weather := AstroSimWeather.new()
+    weather.wind_speed_mps = 12.0
+    weather.wind_from_deg = 270.0
+    var id := state.request_weather_set(weather)
+    if id == -1:
+        push_error(state.get_last_error())  # refused before sending, for example a wind speed above 60
+
+func _on_request_finished(id: int, accepted: bool, error: String) -> void:
+    print("request ", id, " accepted: ", accepted, " ", error)
+```
+
+Requests return at once with a request id, or -1 if the values were refused before sending (the reason is in `get_last_error()`). The result arrives later as `request_finished`, and an accepted change then arrives as the matching `<section>_changed` signal, also for changes made by other programs.
 
 ## Units and axes
 
@@ -171,9 +204,47 @@ The flight computer's own view of the aircraft: its estimates and state, not the
 
 While `sensors_synthesized` or `pilot_spoofed` is set, the display should show an on-screen indicator that the data is not real. The rule is in [FC_TELEMETRY.md](../shared/proto/FC_TELEMETRY.md).
 
+### AstroSimStateLink (Node)
+
+Follows the simulator's settings through the state API and sends changes to it.
+
+| Property | Default | Meaning |
+|-|-|-|
+| `host` | `"127.0.0.1"` | Address of the state API |
+| `port` | `8767` | TCP port of the state API |
+| `autostart` | `true` | Connect when the node enters the scene |
+| `poll_mode` | `PROCESS` | When events are handled: `PROCESS`, `PHYSICS` or `MANUAL` (only when you call `poll()`) |
+
+| Signal | Meaning |
+|-|-|
+| `connection_changed(connected: bool)` | The link to the state API came up (the current settings are already available) or went down |
+| `state_reloaded(settings: AstroSimSettings)` | Re-read everything. Emitted after a reload event, after the state API restarted (new epoch), and when the link reconnects and finds changed settings (changes made while it was disconnected). Not emitted for the first snapshot or when nothing changed |
+| `request_finished(id: int, accepted: bool, error: String)` | A request was answered. `error` is empty when accepted |
+| `<section>_changed(<section>, revision: int, source: String)` | One section was replaced, by you or by another program. Generated, see below |
+
+| Method | Meaning |
+|-|-|
+| `start()` / `stop()` | Start or stop connecting |
+| `poll()` | Handle events now (for `MANUAL` mode) |
+| `is_running()` | True after `start()` and before `stop()` |
+| `is_connected_to_state()` | True while connected |
+| `get_settings() -> AstroSimSettings` | The current settings (defaults before the first connection) |
+| `get_revision() -> int` | The revision of the current settings |
+| `get_last_error() -> String` | The most recent problem, for example why a request was refused |
+| `get_stats() -> Dictionary` | Counters for troubleshooting: `received`, `requests_sent`, `requests_failed`, `reconnects`, `connected` |
+| `request_<kind>(...)` | One typed method per kind of change. Generated, see below |
+
+Signals are emitted from `poll()`, on the main thread. If the link cannot connect it keeps retrying. If the state API speaks an incompatible protocol version, the link stops retrying, always reports `connection_changed(false)` (even if it never connected) and puts the reason in `get_last_error()`. A server on a newer minor version works: the link ignores kinds, sections and fields it does not know.
+
+Every request is sent with the source `godot:` followed by the node's path, with each byte that is not printable ASCII replaced by `_`, cut to at most 64 bytes. The state API shows it to every subscriber and logs it.
+
+#### The settings classes are generated
+
+The settings classes, the `request_<kind>` methods and the `<section>_changed` signals are generated from one schema file, `shared/stateapi/schema/kinds.toml`, so they always match what the simulator accepts. Their names, properties, units, limits and defaults are listed in [STATE_API.md](../shared/stateapi/STATE_API.md#7-message-kinds), which is generated from the same schema. `request_state_reload()` asks the state API to send `state_reloaded(settings)` to every subscriber.
+
 ## Several displays
 
-The addon only listens, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default).
+The aircraft links only listen, so you can run several displays at once, up to the engine's subscriber limit (`max_subscribers` in [gateway.toml](../gazebo-container/config/gateway.toml), 8 by default). Each `AstroSimStateLink` also holds one event stream open, and the state API allows 16 at a time. `AstroSimStateLink` reports a newer server (an unknown change kind or a different minor version) once with `push_warning`, in the editor's Output panel or the console. Several displays can change the settings; the last accepted change wins.
 
 ## Troubleshooting
 
@@ -184,6 +255,7 @@ If the game runs but the aircraft does not move:
 - The simulator must be running and show **Ready** on the dashboard. See [Starting the simulator](../README.md#starting-the-simulator).
 - UDP ports 8765 (physics engine) and 8766 (flight computer) must be reachable. The orchestrator publishes them on `127.0.0.1` by default, so a display on the same computer works as is. For a display on another machine, start the orchestrator with `--publish-addr` set to an address that machine can reach, then set `host` on the links; see [orchestrator/README.md](../orchestrator/README.md).
 - Check your firewall allows UDP on those ports.
+- For `AstroSimStateLink`: the state API listens on TCP port 8767. If `is_connected_to_state()` stays false, read `get_last_error()`.
 - Call `get_stats()` on a link and look at the values:
 
 | Key | Meaning and what to look for |
@@ -205,6 +277,8 @@ If the game runs but the aircraft does not move:
 - `gdextension/src/core` holds the Godot-free logic and its GoogleTest tests.
 - `gdextension/src/bindings` holds the godot-cpp wrappers that expose it to Godot.
 - `godot/` holds the addon files, a demo project and a headless smoke test.
+- The settings classes and typed requests of `AstroSimStateLink` are generated at build time into the CMake build directory (`godot_gen`) by `shared/stateapi/codegen/generate.py`, so building the extension needs Python 3.11 or newer. Nothing generated is committed.
+- The smoke test has live checks that need a running `astrosim-stateapi` (build `stateapi-container`). Start it, then set `ASTROSIM_STATEAPI_SMOKE=127.0.0.1:8767`, and optionally `ASTROSIM_STATEAPI_SMOKE_BIN=<path to astrosim-stateapi>` to also check that a restarted state API is reported as `state_reloaded`. Without the variables the live checks print `SKIP`. In CI the live checks run in the `display-live` job (ubuntu-24.04); the `display` job (ubuntu-22.04) skips them, because the server needs C++20 `<format>`.
 
 Build with the CMake presets, for example `cmake --preset linux-debug`, then `cmake --build --preset linux-debug`, then `cmake --install display/gdextension/build/linux-debug`. The core tests have their own preset (`linux-test`). Preset names may change; run `cmake --list-presets` in `display/gdextension` for the current ones.
 

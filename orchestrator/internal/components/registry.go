@@ -7,6 +7,7 @@ import (
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/component"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/components/engine"
 	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/components/fc"
+	"github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/orchestrator/internal/components/stateapi"
 )
 
 // All returns the definitions of every component, in no required order; the
@@ -15,5 +16,6 @@ func All() []component.Definition {
 	return []component.Definition{
 		engine.Definition(),
 		fc.Definition(),
+		stateapi.Definition(),
 	}
 }
