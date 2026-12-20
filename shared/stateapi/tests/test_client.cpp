@@ -250,7 +250,8 @@ namespace {
 /// A stand-in server whose health reports `protocol`; its stream sends one snapshot, then stays silent.
 class StubServer {
  public:
-  explicit StubServer(std::string protocol) : protocol_(std::move(protocol)) {
+  explicit StubServer(std::string protocol, std::string stream_epoch = "stub")
+      : protocol_(std::move(protocol)), stream_epoch_(std::move(stream_epoch)) {
     svr_.Get("/v1/health", [this](const httplib::Request&, httplib::Response& res) {
       ++health_requests_;
       res.set_content(json{{"ok", true},
@@ -266,7 +267,7 @@ class StubServer {
       Snapshot snapshot;
       snapshot.protocol = protocol_;
       snapshot.schema_hash = std::string(kSchemaHash);
-      snapshot.epoch = "stub";
+      snapshot.epoch = stream_epoch_;
       res.set_chunked_content_provider("text/event-stream",
                                        [this, frame = encode_sse(Event{SnapshotEvent{snapshot}}), sent = false](
                                            std::size_t, httplib::DataSink& sink) mutable {
@@ -300,6 +301,7 @@ class StubServer {
 
  private:
   std::string protocol_;
+  std::string stream_epoch_;
   httplib::Server svr_;
   std::thread thread_;
   int port_ = 0;
@@ -708,6 +710,29 @@ TEST(Subscriber, AMalformedProtocolIsIncompatibleToo) {
   const auto events = collect(subscriber, 1);
   ASSERT_EQ(events.size(), 1U);
   EXPECT_TRUE(std::holds_alternative<VersionProblem>(events[0]));
+  subscriber.stop();
+}
+
+TEST(Subscriber, ASnapshotWithAnEmptyEpochReconnectsAndIsNeverDelivered) {
+  StubServer stub{std::string(kProtocol), ""};
+  Subscriber subscriber("127.0.0.1", stub.port(), fast_options());
+  subscriber.start();
+  const auto deadline = std::chrono::steady_clock::now() + 10s;
+  std::vector<SubscriberEvent> events;
+  while (stub.stream_requests() < 2 && std::chrono::steady_clock::now() < deadline) {
+    for (auto& event : subscriber.drain()) {
+      events.push_back(std::move(event));
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_GE(stub.stream_requests(), 2);
+  for (auto& event : subscriber.drain()) {
+    events.push_back(std::move(event));
+  }
+  for (const SubscriberEvent& event : events) {
+    EXPECT_FALSE(std::holds_alternative<SnapshotEvent>(event));
+    EXPECT_FALSE(std::holds_alternative<EpochChanged>(event));
+  }
   subscriber.stop();
 }
 

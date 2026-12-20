@@ -27,7 +27,7 @@ The state API keeps the settings in memory only. A restart loses every change an
 
 Any other path answers `404 {"error":"not_found","detail":"no such route"}`; a wrong method on a known path answers `405 {"error":"bad_request","detail":"method not allowed"}`.
 
-A snapshot is the whole state:
+A snapshot is the whole state. `epoch` is a non-empty string, and a client or subscriber rejects a snapshot or reload whose epoch is empty:
 
 ```json
 {

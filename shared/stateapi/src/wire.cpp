@@ -178,6 +178,9 @@ Result<Snapshot> snapshot_from_json(const json& json_snapshot, Decode mode) {
       !revision->is_number_unsigned() || settings == json_snapshot.end()) {
     return invalid("snapshot needs protocol, schemaHash, epoch, revision and settings");
   }
+  if (epoch->empty()) {
+    return invalid("snapshot epoch must not be empty");
+  }
   auto parsed = settings_from_json(*settings, mode);
   if (!parsed.ok()) {
     return Error{parsed.error().code, "settings: " + parsed.error().detail};

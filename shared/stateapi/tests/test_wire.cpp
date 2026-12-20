@@ -129,6 +129,21 @@ TEST(Wire, SnapshotFromJsonRejectsMalformed) {
   EXPECT_FALSE(snapshot_from_json(json::array()).ok());
 }
 
+TEST(Wire, SnapshotFromJsonRejectsAnEmptyOrMissingEpoch) {
+  const json good = to_json(sample_snapshot());
+  json empty = good;
+  empty["epoch"] = "";
+  json missing = good;
+  missing.erase("epoch");
+  for (const Decode mode : {Decode::Strict, Decode::Lenient}) {
+    const auto rejected_empty = snapshot_from_json(empty, mode);
+    ASSERT_FALSE(rejected_empty.ok());
+    EXPECT_EQ(rejected_empty.error().code, ErrorCode::InvalidPayload);
+    EXPECT_NE(rejected_empty.error().detail.find("epoch"), std::string::npos) << rejected_empty.error().detail;
+    EXPECT_FALSE(snapshot_from_json(missing, mode).ok());
+  }
+}
+
 TEST(Wire, SseFraming) {
   const std::string text = encode_sse(Event{ReloadEvent{sample_snapshot()}});
   EXPECT_EQ(text.rfind("event: reload\nid: 4\ndata: {", 0), 0U);
