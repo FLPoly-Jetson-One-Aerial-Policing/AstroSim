@@ -91,13 +91,9 @@ latest release. A nightly `astrosim` downloads the `sha-<sha7>` images of its ow
 These are done once by a repository admin, after the pipeline has run for the first time. Nothing here is applied by merging a
 pull request.
 
-1. **Make the three packages public.** In the organisation, open *Packages*, choose `astrosim-engine`, then *Package settings*,
-   *Change visibility*, *Public*. Do the same for `astrosim-fc` and `astrosim-state`. The `astrosim-state` package first appears
-   when the first push to `main` after the state API landed publishes it, so an organisation owner has to make it public then.
-   Until all three are public, users cannot download the images without
-   logging in, and the **smoke-pull** job fails, which blocks promotion and the nightly. That failure is the check working. Make the
-   packages public and re-run the failed jobs. If the organisation does not allow public packages, an organisation owner has to
-   enable that first.
+1. **Check the first publish of `astrosim-state`.** The `astrosim-state` package first appears when the first push to `main` after
+   the state API landed publishes it. Packages in this organisation are public by default, so nothing needs to be changed. If the
+   **smoke-pull** job fails with an anonymous-pull refusal, that is the check working: look at the package's visibility.
 2. **Create the `maintainers` team** (see [CODEOWNERS](../.github/CODEOWNERS)) and give it *maintain* access to the repository.
    Pull requests need one approval from a code owner.
 3. **Apply the rulesets** in [`.github/rulesets/`](../.github/rulesets/README.md). It lists which are updated and which are new, and the

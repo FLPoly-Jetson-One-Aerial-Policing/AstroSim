@@ -563,7 +563,7 @@ add one, touch only these files:
   downloads (`docker_pull_*.log`) are written from Docker's documented messages, not captured, as is Podman's
   out-of-disk one; the other Podman fixtures are real captures. An unrecognised message is reported as `pull_failed`.
 - **GHCR's "not found" and "denied" are ambiguous.** A package that does not exist, or is private, can answer
-  "denied" instead of "not found", so `pull_denied` can really mean a missing or not yet public package.
+  "denied" instead of "not found", so `pull_denied` can really mean a missing or private package.
 - **No byte progress for downloads.** Only the elapsed time and the runtime's latest line are shown (see
   [Images and downloads](#images-and-downloads)).
 - **Image availability depends on CI.** Whether images for arm64 or for macOS exist depends on what CI publishes;

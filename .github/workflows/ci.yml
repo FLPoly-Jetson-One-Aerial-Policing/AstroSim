@@ -508,7 +508,7 @@ jobs:
 
   # The end-user path: a release-flavoured binary on a machine with no images and no login
   # downloads them from GHCR by itself. It runs against the images just pushed as
-  # sha-<sha7>, before anything is promoted. Until the packages are made public this fails
+  # sha-<sha7>, before anything is promoted. It fails if a package is not public
   # (anonymous pulls are refused), which is the check working; see docs/releasing.md.
   smoke-pull:
     if: github.event_name == 'push'
