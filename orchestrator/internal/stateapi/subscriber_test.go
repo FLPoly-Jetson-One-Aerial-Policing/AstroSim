@@ -593,6 +593,23 @@ func TestSubscriberSkipsAnUnknownKindWithOneWarning(t *testing.T) {
 	}
 }
 
+func TestSubscriberWarnsOncePerUnknownEventName(t *testing.T) {
+	srv, n := compatServer(t, compact(t, "snapshot.json"),
+		frame("mystery", "1", `{}`), frame("mystery", "2", `{}`), frame("other", "3", `{}`), changeFrame(t))
+	log, lb := newLogger()
+	rcv := newReceived()
+	stop := start(t, &Subscriber{URL: srv.URL, Handlers: rcv.handlers(), Logger: log})
+	rcv.wait(t)
+	_ = stop()
+	if n.Load() != 1 {
+		t.Errorf("connections = %d, want 1", n.Load())
+	}
+	got := lb.lines("WARN")
+	if len(got) != 2 || !strings.Contains(got[0], "mystery") || !strings.Contains(got[1], "other") {
+		t.Errorf("warn lines = %v, want one for mystery and one for other", got)
+	}
+}
+
 func TestSubscriberDecodesLeniently(t *testing.T) {
 	var snap map[string]any
 	if err := json.Unmarshal([]byte(compact(t, "snapshot.json")), &snap); err != nil {

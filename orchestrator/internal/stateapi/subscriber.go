@@ -129,6 +129,8 @@ type subscription struct {
 	warnedMinor bool
 	// warnedKinds holds the change kinds this build does not know that were already warned about.
 	warnedKinds map[string]bool
+	// warnedEvents holds the event names this build does not know that were already warned about.
+	warnedEvents map[string]bool
 }
 
 // once makes one connection and reads it until it ends. gotSnapshot reports
@@ -296,7 +298,14 @@ func (s *subscription) handle(m sseMessage) (snapshot bool, err error) {
 		s.Handlers.Dispatch(change, meta)
 		return false, nil
 	default:
-		s.log.Debug("ignoring an unknown state API event", "event", m.event)
+		// A newer minor version may add events; this build ignores them.
+		if !s.warnedEvents[m.event] {
+			if s.warnedEvents == nil {
+				s.warnedEvents = map[string]bool{}
+			}
+			s.warnedEvents[m.event] = true
+			s.log.Warn("ignoring a state API event this build does not know", "event", m.event)
+		}
 		return false, nil
 	}
 }
