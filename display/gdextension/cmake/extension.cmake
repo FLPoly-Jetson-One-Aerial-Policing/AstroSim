@@ -14,11 +14,13 @@ set(GODOTCPP_DISABLE_EXCEPTIONS OFF CACHE BOOL "" FORCE)
 set(GODOTCPP_SYSTEM_HEADERS ON CACHE BOOL "" FORCE)
 set(GODOTCPP_PRECISION "single" CACHE STRING "" FORCE)
 
+# Pinned to the commit the godot-4.5-stable tag points at, by URL and SHA-256. A fixed archive has no update step, so a
+# build tree restored from the CI cache is reused as is instead of being re-fetched and rebuilt.
 include(FetchContent)
 FetchContent_Declare(godot-cpp
-  GIT_REPOSITORY https://github.com/godotengine/godot-cpp.git
-  GIT_TAG godot-4.5-stable
-  GIT_SHALLOW ON)
+  URL https://github.com/godotengine/godot-cpp/archive/e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77.tar.gz
+  URL_HASH SHA256=d4c03daf46c8bef4544614182b0762c3e32789151c7f8f44e8eb2053d5cddeba
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(godot-cpp)
 
 # The state API's Godot classes (Resources per settings section, typed requests and signals) are generated from the

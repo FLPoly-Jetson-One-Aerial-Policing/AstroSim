@@ -60,6 +60,34 @@ jobs:
             echo "Image tag in the binary: \`${IMAGE_TAG:-none (dev build)}\`"
           } >>"$GITHUB_STEP_SUMMARY"
 
+  # Which parts of the pipeline this run needs (tools/ci/changes.sh). A pull request skips the
+  # display jobs, or the core jobs (orchestrator, images, smoke, package), when it changes none
+  # of their inputs. Pushes to main, tags and manual runs always run everything, so a release
+  # is gated by the full pipeline. lint and stateapi-codegen are quick and always run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      display: ${{ steps.changes.outputs.display }}
+      core: ${{ steps.changes.outputs.core }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out a merge commit; its first parent is the base branch tip.
+          fetch-depth: 2
+      - id: changes
+        run: tools/ci/changes.sh
+      - name: Summarise
+        env:
+          NEEDS_DISPLAY: ${{ steps.changes.outputs.display }}
+          NEEDS_CORE: ${{ steps.changes.outputs.core }}
+          FILES: ${{ steps.changes.outputs.files }}
+        run: |
+          {
+            echo "### What runs"
+            echo "Display bridge: \`$NEEDS_DISPLAY\`. Orchestrator, images and smoke tests: \`$NEEDS_CORE\`. Changed files looked at: \`$FILES\`."
+          } >>"$GITHUB_STEP_SUMMARY"
+
   # clang-format, shellcheck, hadolint, actionlint and doxygen, in the same pinned container
   # that developers run with tools/lint.sh.
   lint:
@@ -118,7 +146,8 @@ jobs:
   # release-flavoured binary that embeds the image repository and tag; they also build a dev
   # binary for the smoke test, which runs against the locally built images.
   orchestrator:
-    needs: meta
+    needs: [meta, changes]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -175,6 +204,8 @@ jobs:
   # The orchestrator's Windows-specific code (locking, process and signal handling) only
   # runs for real here. The Linux job above cannot exercise it.
   orchestrator-windows:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -191,16 +222,33 @@ jobs:
       - run: go vet ./...
       - run: go test -count=1 ./...
 
-  # The Godot display bridge on Linux. The core C++ tests run under ASan and UBSan, then the
-  # GDExtension is built for Godot 4.5 (debug and release templates) and loaded by a real
-  # headless Godot, which runs the smoke test against the shared protocol test data. Runs on
-  # ubuntu-22.04 on purpose: its older glibc means the shipped .so loads on more distros.
-  # godot-cpp and GoogleTest are fetched by CMake, so only Ninja needs installing. Godot is
-  # pinned by URL and SHA-512 (from the release's SHA512-SUMS.txt) and verified before use.
-  display:
+  # The Godot display bridge on Linux, one leg per Godot export template. Each leg builds and
+  # installs the GDExtension for Godot 4.5. The debug leg also runs the core C++ tests under ASan
+  # and UBSan, then loads the extension in a real headless Godot, which runs the smoke test
+  # against the shared protocol test data. Runs on ubuntu-22.04 on purpose: its older glibc means
+  # the shipped .so loads on more distros. CMake fetches godot-cpp, GoogleTest and the state API
+  # client's dependencies, so only Ninja needs installing. Godot is pinned by URL and SHA-512
+  # (from the release's SHA512-SUMS.txt) and verified before use. The required check is the
+  # "display" gate below, because a matrix job reports one check per leg.
+  #
+  # godot-cpp takes about 15 minutes to compile here, and nearly all of that is spent on it.
+  # So the whole build tree is cached per preset. The key is the runner image, the toolchain
+  # (cmake, compiler, ninja) and the files that pin godot-cpp and its flags. A restored tree
+  # rebuilds only what changed, as a local incremental build does. The cache is saved whenever
+  # the exact key missed, except on tags. Caches are scoped to the branch or pull request that
+  # saved them, and pull requests also read main's, so a pull request cannot change what main
+  # or another pull request restores.
+  display-build:
+    needs: changes
+    if: needs.changes.outputs.display == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [debug, release]
     env:
+      PRESET: linux-${{ matrix.template }}
       GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5-stable/Godot_v4.5-stable_linux.x86_64.zip
       GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
     steps:
@@ -213,29 +261,47 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ninja-build
       - name: Core tests (ASan and UBSan)
+        if: matrix.template == 'debug'
         working-directory: display/gdextension
         run: |
           cmake --preset linux-test
           cmake --build --preset linux-test
           ctest --preset linux-test --output-on-failure
+      - name: Toolchain fingerprint
+        id: toolchain
+        run: echo "hash=$({ echo "$ImageOS"; cmake --version; c++ --version; ninja --version; } | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
+      - name: Restore the build tree
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: display/gdextension/build/${{ env.PRESET }}
+          key: display-${{ env.PRESET }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('display/gdextension/cmake/extension.cmake', 'display/gdextension/CMakePresets.json') }}
+          restore-keys: display-${{ env.PRESET }}-${{ steps.toolchain.outputs.hash }}-
       - name: Build and install the extension
         working-directory: display/gdextension
         run: |
-          for preset in linux-debug linux-release; do
-            cmake --preset "$preset"
-            cmake --build --preset "$preset"
-            cmake --install "build/$preset"
-          done
+          cmake --preset "$PRESET"
+          cmake --build --preset "$PRESET"
+          cmake --install "build/$PRESET"
+      - name: Save the build tree
+        if: steps.cache.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: display/gdextension/build/${{ env.PRESET }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Download Godot
+        if: matrix.template == 'debug'
         run: |
           curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
           echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
           chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
+      # The headless editor loads the debug template, so the smoke test runs on that leg.
       # The first import of a project with a GDExtension writes the cache and then crashes at
       # exit (a known Godot 4.5 issue), so it runs twice and only the second run has to pass.
       # The live state API checks are skipped here; the display-live job runs them.
       - name: Smoke test in headless Godot
+        if: matrix.template == 'debug'
         env:
           GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
         run: |
@@ -244,15 +310,19 @@ jobs:
           "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: display-addon-linux
+          name: display-addon-linux-${{ matrix.template }}
           path: display/godot/addons/astrosim
           retention-days: 7
           if-no-files-found: error
 
-  # The live state API checks of the display smoke test. The display job ships the addon and
-  # runs on ubuntu-22.04, whose GCC 11 has no C++20 <format>; the state API server needs it, so
-  # the server is built and run here on ubuntu-24.04. Nothing from this job is shipped.
+  # The live state API checks of the display smoke test. They run on ubuntu-24.04, because the
+  # state API server needs C++20 <format> and the GCC 11 on ubuntu-22.04 does not have it. They
+  # load the debug extension that the display-build job built on ubuntu-22.04, which is the
+  # binary that ships, so this job does not compile godot-cpp a third time. Nothing from this
+  # job is shipped.
   display-live:
+    needs: [changes, display-build]
+    if: needs.changes.outputs.display == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -267,12 +337,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ninja-build
-      - name: Build and install the extension
-        working-directory: display/gdextension
-        run: |
-          cmake --preset linux-debug
-          cmake --build --preset linux-debug
-          cmake --install build/linux-debug
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: display-addon-linux-debug
+          path: display/godot/addons/astrosim
       - name: Download Godot
         run: |
           curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
@@ -304,11 +372,22 @@ jobs:
           "$GODOT" --headless --path display/godot --import
           "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
 
-  # The display bridge on Windows: the extension must build with MSVC and both templates must
+  # The display bridge on Windows, one leg per template: the extension must build with MSVC and
   # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
-  display-windows:
+  # The build tree is cached as in display-build. The toolchain fingerprint is the Visual Studio
+  # version and its installed MSVC toolsets, since CMake picks the installed Visual Studio.
+  # The required check is the "display-windows" gate below.
+  display-windows-build:
+    needs: changes
+    if: needs.changes.outputs.display == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [debug, release]
+    env:
+      PRESET: windows-${{ matrix.template }}
     defaults:
       run:
         shell: bash
@@ -318,26 +397,88 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Toolchain fingerprint
+        id: toolchain
+        run: |
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          vs="$("$vswhere" -latest -products '*' -property installationPath)"
+          [ -n "$vs" ] || { echo "vswhere found no Visual Studio" >&2; exit 1; }
+          hash="$({
+            echo "$ImageOS"
+            cmake --version
+            "$vswhere" -latest -products '*' -property installationVersion
+            ls "$vs/VC/Tools/MSVC"
+          } | sha256sum | cut -c1-16)"
+          echo "hash=$hash" >>"$GITHUB_OUTPUT"
+      - name: Restore the build tree
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: display/gdextension/build/${{ env.PRESET }}
+          key: display-${{ env.PRESET }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('display/gdextension/cmake/extension.cmake', 'display/gdextension/CMakePresets.json') }}
+          restore-keys: display-${{ env.PRESET }}-${{ steps.toolchain.outputs.hash }}-
       - name: Build and install the extension
         run: |
-          for preset in windows-debug windows-release; do
-            cmake --preset "$preset"
-            cmake --build --preset "$preset"
-            cmake --install "build/$preset" --config Release
-          done
-      # The whole addon directory, so the layout matches the Linux artifact and the two merge.
+          cmake --preset "$PRESET"
+          cmake --build --preset "$PRESET"
+          cmake --install "build/$PRESET" --config Release
+      - name: Save the build tree
+        if: steps.cache.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: display/gdextension/build/${{ env.PRESET }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      # The whole addon directory, so the layout matches the Linux artifacts and they all merge.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: display-addon-windows
+          name: display-addon-windows-${{ matrix.template }}
           path: display/godot/addons/astrosim
           retention-days: 7
           if-no-files-found: error
+
+  # The required checks "display" and "display-windows". Branch protection needs checks under
+  # fixed names, and a matrix job reports one check per leg ("display-build (debug)" and so
+  # on). Each gate passes when every leg passed, or when the pull request did not need the
+  # display bridge and the legs were skipped. They run even after a failure, so a failed or
+  # cancelled leg fails the gate instead of skipping it, which would count as passing.
+  display:
+    needs: [changes, display-build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the build legs
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.display }}
+          LEGS: ${{ needs.display-build.result }}
+        run: |
+          echo "changes: $CHANGES, display needed: $NEEDED, legs: $LEGS"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$NEEDED" = true ]; then [ "$LEGS" = success ]; else [ "$LEGS" = skipped ]; fi
+
+  display-windows:
+    needs: [changes, display-windows-build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the build legs
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.display }}
+          LEGS: ${{ needs.display-windows-build.result }}
+        run: |
+          echo "changes: $CHANGES, display needed: $NEEDED, legs: $LEGS"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$NEEDED" = true ]; then [ "$LEGS" = success ]; else [ "$LEGS" = skipped ]; fi
 
   # Builds each image. The C++ unit tests (under ASan and UBSan) run inside the Dockerfile's
   # build stage, so a failing test fails this job, exactly as it does locally. The built
   # image is saved for the smoke jobs. The check names are "images (engine)", "images (fc)" and "images (state)".
   images:
-    needs: meta
+    needs: [meta, changes]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     # The first PX4 build is long. Later runs reuse the registry cache.
     timeout-minutes: 180
@@ -511,10 +652,10 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
           if-no-files-found: error
 
-  # The Godot addon archive, once both platforms' display jobs have passed. The zip root holds
+  # The Godot addon archive, once every display leg on both platforms has passed. The zip root holds
   # addons/astrosim/, so users unzip it at the root of their Godot project.
   display-package:
-    needs: [meta, display, display-live, display-windows]
+    needs: [meta, display-build, display-live, display-windows-build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
