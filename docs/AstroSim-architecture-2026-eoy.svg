@@ -1,0 +1,248 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1080" width="1600" height="1080" role="img" aria-labelledby="t d" font-family="'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">AstroSim architecture, end of 2026</title>
+  <desc id="d">The orchestrator runs on the host and starts three containers: the state API, the flight computer and the physics engine. All three feed the Godot add-on. The display, pilot controls and trainer tools are planned.</desc>
+  <defs>
+    <marker id="aBuilt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1F5FA8"/>
+    </marker>
+    <marker id="aPlanned" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7B8594"/>
+    </marker>
+    <style>
+      .title { font-size: 34px; font-weight: 600; fill: #1B2A3D; }
+      .subtitle { font-size: 16px; fill: #5A6675; }
+      .h { font-size: 20px; font-weight: 600; fill: #123E70; }
+      .hp { font-size: 20px; font-weight: 600; fill: #4B5563; }
+      .sub { font-size: 13px; fill: #5A6675; }
+      .chip { font-size: 14px; font-weight: 500; fill: #1B2A3D; }
+      .chipp { font-size: 14px; font-weight: 500; fill: #4B5563; }
+      .chips { font-size: 13px; font-weight: 500; fill: #4B5563; }
+      .chipt { font-size: 14px; font-weight: 600; fill: #7A4500; }
+      .small { font-size: 12px; fill: #5A6675; }
+      .smallt { font-size: 12px; fill: #8A5200; }
+      .mono { font-family: Consolas, 'DejaVu Sans Mono', monospace; }
+      .lbl { font-size: 13px; font-weight: 600; fill: #1F5FA8; }
+      .lblp { font-size: 13px; font-weight: 500; fill: #5A6675; }
+      .note { font-size: 13px; fill: #5A6675; font-style: italic; }
+      .badge { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 11px; font-weight: 600; letter-spacing: 1px; fill: #4B5563; }
+      .legend { font-size: 14px; fill: #1B2A3D; }
+      .mid { text-anchor: middle; }
+
+      .built { fill: #E6F0FB; stroke: #1F5FA8; stroke-width: 2.5; }
+      .builtChip { fill: #FFFFFF; stroke: #1F5FA8; stroke-width: 1.5; }
+      .planned { fill: #FAFBFC; stroke: #7B8594; stroke-width: 2.5; stroke-dasharray: 9 6; }
+      .plannedChip { fill: #F1F3F6; stroke: #7B8594; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .temp { fill: #FFF2D6; stroke: #C77700; stroke-width: 1.5; }
+      .group { fill: #F6F8FA; stroke: #C5CDD8; stroke-width: 1.5; }
+      .badgeBox { fill: #E3E7EC; }
+      .flow { stroke: #1F5FA8; stroke-width: 2.5; fill: none; }
+      .flowp { stroke: #7B8594; stroke-width: 2.5; fill: none; stroke-dasharray: 8 6; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1080" fill="#FFFFFF"/>
+
+  <!-- Header and legend -->
+  <text x="60" y="62" class="title">AstroSim Architecture</text>
+  <text x="60" y="90" class="subtitle">Jetson ONE flight training simulator · end of 2026</text>
+  <rect x="1156" y="66" width="34" height="22" rx="5" class="built"/>
+  <text x="1198" y="82" class="legend">Built</text>
+  <rect x="1254" y="66" width="34" height="22" rx="5" class="planned"/>
+  <text x="1296" y="82" class="legend">Planned</text>
+  <rect x="1374" y="66" width="34" height="22" rx="5" class="temp"/>
+  <text x="1416" y="82" class="legend">Temporary stopgap</text>
+
+  <!-- Orchestrator -->
+  <rect x="60" y="120" width="1480" height="100" rx="14" class="built"/>
+  <text x="84" y="164" class="h">Orchestrator</text>
+  <text x="84" y="187" class="sub">Go · runs natively on the host</text>
+  <rect x="310" y="152" width="210" height="36" rx="18" class="builtChip"/>
+  <text x="415" y="175" class="chip mid">Supervisor · auto-restart</text>
+  <rect x="534" y="152" width="140" height="36" rx="18" class="builtChip"/>
+  <text x="604" y="175" class="chip mid">Health monitor</text>
+  <rect x="688" y="152" width="130" height="36" rx="18" class="builtChip"/>
+  <text x="753" y="175" class="chip mid">Session logs</text>
+  <rect x="832" y="152" width="150" height="36" rx="18" class="builtChip"/>
+  <text x="907" y="175" class="chip mid">Image download</text>
+  <rect x="996" y="152" width="200" height="36" rx="18" class="builtChip"/>
+  <text x="1096" y="175" class="chip mid">Web dashboard :8770</text>
+  <rect x="1210" y="152" width="250" height="36" rx="18" class="plannedChip"/>
+  <text x="1335" y="175" class="chipp mid">Latency &amp; physics-time monitors</text>
+
+  <!-- Containers group -->
+  <rect x="340" y="280" width="860" height="635" rx="16" class="group"/>
+  <text x="360" y="305" class="sub" font-weight="600">Containers · Docker or Podman</text>
+
+  <!-- State API -->
+  <rect x="360" y="320" width="820" height="118" rx="14" class="built"/>
+  <text x="380" y="350" class="h">State API</text>
+  <text x="380" y="370" class="sub">container · C++ · HTTP 8767</text>
+  <text x="1160" y="350" class="note" text-anchor="end">Settings are held in memory and reset on restart</text>
+  <rect x="380" y="386" width="190" height="36" rx="18" class="builtChip"/>
+  <text x="475" y="409" class="chip mid">Map + weather settings</text>
+  <rect x="584" y="386" width="170" height="36" rx="18" class="builtChip"/>
+  <text x="669" y="409" class="chip mid">Checks each request</text>
+  <rect x="768" y="386" width="220" height="36" rx="18" class="builtChip"/>
+  <text x="878" y="409" class="chip mid">Announces every change</text>
+  <rect x="1002" y="386" width="158" height="36" rx="18" class="plannedChip"/>
+  <text x="1081" y="409" class="chipp mid">Access control</text>
+
+  <!-- Flight computer -->
+  <rect x="360" y="500" width="360" height="340" rx="14" class="built"/>
+  <text x="380" y="532" class="h">Flight computer</text>
+  <text x="380" y="552" class="sub">container · C++ · bridges any autopilot to the engine</text>
+  <rect x="380" y="566" width="320" height="46" rx="8" class="builtChip"/>
+  <text x="540" y="594" class="chip mid">FC bridge · generic flight-computer interface</text>
+  <rect x="380" y="626" width="154" height="58" rx="8" class="builtChip"/>
+  <text x="457" y="651" class="chip mid">PX4 autopilot</text>
+  <text x="457" y="670" class="small mid">SITL adapter</text>
+  <rect x="546" y="626" width="154" height="58" rx="8" class="plannedChip"/>
+  <text x="623" y="651" class="chipp mid">Real Jetson FC</text>
+  <text x="623" y="670" class="small mid">swap-in adapter</text>
+  <rect x="380" y="698" width="154" height="58" rx="8" class="temp"/>
+  <text x="457" y="723" class="chipt mid">Scripted pilot</text>
+  <text x="457" y="742" class="smallt mid">temporary</text>
+  <rect x="546" y="698" width="154" height="58" rx="8" class="temp"/>
+  <text x="623" y="723" class="chipt mid">Synthesized sensors</text>
+  <text x="623" y="742" class="smallt mid">temporary</text>
+  <text x="540" y="803" class="note mid">Modes: GPS hold · no-GPS hold</text>
+
+  <!-- Physics engine -->
+  <rect x="820" y="500" width="360" height="340" rx="14" class="built"/>
+  <text x="840" y="532" class="h">Physics engine</text>
+  <text x="840" y="552" class="sub">container · Gazebo Sim, headless · UDP 8765</text>
+  <rect x="840" y="566" width="320" height="46" rx="8" class="builtChip"/>
+  <text x="1000" y="594" class="chip mid">Gateway · wire protocol · deadman</text>
+  <rect x="840" y="626" width="154" height="58" rx="8" class="builtChip"/>
+  <text x="917" y="651" class="chip mid">Rigid-body physics</text>
+  <text x="917" y="670" class="small mid">8 motors, thrust, drag</text>
+  <rect x="1006" y="626" width="154" height="58" rx="8" class="builtChip"/>
+  <text x="1083" y="651" class="chip mid">Aircraft model</text>
+  <text x="1083" y="670" class="small mid">generated from data file</text>
+  <rect x="840" y="698" width="154" height="58" rx="8" class="plannedChip"/>
+  <text x="917" y="723" class="chipp mid">Sensor model</text>
+  <text x="917" y="742" class="small mid">IMU · GPS · baro · mag</text>
+  <rect x="1006" y="698" width="154" height="58" rx="8" class="plannedChip"/>
+  <text x="1083" y="723" class="chipp mid">Environment</text>
+  <text x="1083" y="742" class="small mid">wind · ground effect</text>
+  <text x="1000" y="803" class="note mid">Engine sees motor power only, never sticks</text>
+
+  <!-- Trainer tools -->
+  <rect x="60" y="280" width="200" height="320" rx="14" class="planned"/>
+  <text x="78" y="312" class="hp">Trainer tools</text>
+  <rect x="78" y="323" width="72" height="18" rx="9" class="badgeBox"/>
+  <text x="114" y="336" class="badge mid">PLANNED</text>
+  <rect x="76" y="356" width="168" height="30" rx="8" class="plannedChip"/>
+  <text x="160" y="376" class="chips mid">Observation + control</text>
+  <rect x="76" y="393" width="168" height="30" rx="8" class="plannedChip"/>
+  <text x="160" y="413" class="chips mid">Scenario files</text>
+  <rect x="76" y="430" width="168" height="30" rx="8" class="plannedChip"/>
+  <text x="160" y="450" class="chips mid">Safety-officer events</text>
+  <rect x="76" y="467" width="168" height="30" rx="8" class="plannedChip"/>
+  <text x="160" y="487" class="chips mid">Motor-out fault injection</text>
+  <rect x="76" y="504" width="168" height="44" rx="8" class="plannedChip"/>
+  <text x="160" y="522" class="chips mid">Scoring</text>
+  <text x="160" y="539" class="small mid">ML based</text>
+  <rect x="76" y="555" width="168" height="30" rx="8" class="plannedChip"/>
+  <text x="160" y="575" class="chips mid">Recording + exact replay</text>
+
+  <!-- Pilot controls -->
+  <rect x="60" y="622" width="200" height="293" rx="14" class="planned"/>
+  <text x="78" y="654" class="hp">Pilot controls</text>
+  <rect x="78" y="665" width="72" height="18" rx="9" class="badgeBox"/>
+  <text x="114" y="678" class="badge mid">PLANNED</text>
+  <rect x="76" y="698" width="168" height="36" rx="8" class="plannedChip"/>
+  <text x="160" y="721" class="chipp mid">3-axis joystick</text>
+  <rect x="76" y="744" width="168" height="36" rx="8" class="plannedChip"/>
+  <text x="160" y="767" class="chipp mid">Thumb haptic</text>
+  <rect x="76" y="790" width="168" height="36" rx="8" class="plannedChip"/>
+  <text x="160" y="813" class="chipp mid">Parachute release</text>
+  <text x="160" y="864" class="note mid">Replaces the scripted</text>
+  <text x="160" y="882" class="note mid">test pilot</text>
+
+  <!-- Godot add-on -->
+  <rect x="1310" y="280" width="230" height="400" rx="14" class="built"/>
+  <text x="1330" y="312" class="h">Godot add-on</text>
+  <text x="1330" y="332" class="sub">C++ · Windows and Linux</text>
+  <rect x="1330" y="360" width="190" height="36" rx="8" class="builtChip"/>
+  <text x="1425" y="383" class="chip mid">State API link</text>
+  <text x="1425" y="466" class="note mid">Converts simulator data</text>
+  <text x="1425" y="484" class="note mid">to Godot axes and units</text>
+  <rect x="1330" y="552" width="190" height="36" rx="8" class="builtChip"/>
+  <text x="1425" y="575" class="chip mid">Physics engine link</text>
+  <rect x="1330" y="622" width="190" height="36" rx="8" class="builtChip"/>
+  <text x="1425" y="645" class="chip mid">Flight computer link</text>
+
+  <!-- Display -->
+  <rect x="1310" y="728" width="230" height="187" rx="14" class="planned"/>
+  <text x="1330" y="760" class="hp">Display</text>
+  <rect x="1330" y="771" width="72" height="18" rx="9" class="badgeBox"/>
+  <text x="1366" y="784" class="badge mid">PLANNED</text>
+  <text x="1412" y="784" class="small" font-weight="600">Godot + OpenXR</text>
+  <rect x="1330" y="800" width="190" height="30" rx="8" class="plannedChip"/>
+  <text x="1425" y="820" class="chips mid">Desktop screen</text>
+  <rect x="1330" y="836" width="190" height="30" rx="8" class="plannedChip"/>
+  <text x="1425" y="856" class="chips mid">VR headset</text>
+  <rect x="1330" y="872" width="190" height="30" rx="8" class="plannedChip"/>
+  <text x="1425" y="892" class="chips mid">Avionics HUD</text>
+
+  <!-- Shared libraries -->
+  <rect x="60" y="950" width="1480" height="96" rx="14" class="built"/>
+  <text x="84" y="993" class="h">Shared libraries</text>
+  <text x="84" y="1016" class="sub">C++ · used by containers and add-on</text>
+  <rect x="340" y="980" width="130" height="36" rx="18" class="builtChip"/>
+  <text x="405" y="1003" class="chip mid">Wire protocol</text>
+  <rect x="482" y="980" width="120" height="36" rx="18" class="builtChip"/>
+  <text x="542" y="1003" class="chip mid">FC interface</text>
+  <rect x="614" y="980" width="130" height="36" rx="18" class="builtChip"/>
+  <text x="679" y="1003" class="chip mid">UDP transport</text>
+  <rect x="756" y="980" width="90" height="36" rx="18" class="builtChip"/>
+  <text x="801" y="1003" class="chip mid">Logging</text>
+  <rect x="858" y="980" width="150" height="36" rx="18" class="builtChip"/>
+  <text x="933" y="1003" class="chip mid">State API library</text>
+  <rect x="1020" y="980" width="256" height="36" rx="18" class="temp"/>
+  <text x="1148" y="1003" class="chipt mid">Aircraft data file · best guess</text>
+  <line x1="1278" y1="998" x2="1304" y2="998" class="flowp" style="stroke-dasharray:none;stroke-width:2" marker-end="url(#aPlanned)"/>
+  <rect x="1308" y="980" width="212" height="36" rx="18" class="plannedChip"/>
+  <text x="1414" y="1003" class="chipp mid">Manufacturer aircraft data</text>
+
+  <!-- Flows: orchestrator and containers -->
+  <line x1="520" y1="220" x2="520" y2="276" class="flow" marker-end="url(#aBuilt)"/>
+  <text x="534" y="254" class="lbl">starts · health-checks · restarts</text>
+  <line x1="1000" y1="320" x2="1000" y2="224" class="flow" marker-end="url(#aBuilt)"/>
+  <text x="1014" y="254" class="lbl">accepted changes</text>
+
+  <!-- Flows: state API to engine and FC (planned) -->
+  <line x1="540" y1="438" x2="540" y2="496" class="flowp" marker-end="url(#aPlanned)"/>
+  <line x1="1000" y1="438" x2="1000" y2="496" class="flowp" marker-end="url(#aPlanned)"/>
+  <text x="770" y="474" class="lblp mid">settings changes reach the engine and FC (planned)</text>
+
+  <!-- Flows: FC and engine -->
+  <line x1="720" y1="610" x2="816" y2="610" class="flow" marker-end="url(#aBuilt)"/>
+  <text x="768" y="584" class="lbl mid">motor power</text>
+  <text x="768" y="600" class="lbl mid">× 8</text>
+  <line x1="820" y1="684" x2="724" y2="684" class="flow" marker-end="url(#aBuilt)"/>
+  <text x="772" y="706" class="lbl mid">vehicle</text>
+  <text x="772" y="722" class="lbl mid">state</text>
+
+  <!-- Flows: people to the simulator (planned) -->
+  <line x1="260" y1="404" x2="356" y2="404" class="flowp" marker-end="url(#aPlanned)"/>
+  <text x="300" y="378" class="lblp mid">change</text>
+  <text x="300" y="394" class="lblp mid">requests</text>
+  <line x1="260" y1="727" x2="356" y2="727" class="flowp" marker-end="url(#aPlanned)"/>
+  <text x="300" y="701" class="lblp mid">sticks</text>
+  <text x="300" y="717" class="lblp mid">+ mode</text>
+
+  <!-- Flows: to the Godot add-on -->
+  <line x1="1184" y1="378" x2="1306" y2="378" class="flow" marker-start="url(#aBuilt)" marker-end="url(#aBuilt)"/>
+  <text x="1255" y="352" class="lbl mid">requests +</text>
+  <text x="1255" y="368" class="lbl mid">changes</text>
+  <text x="1255" y="397" class="small mono mid">:8767</text>
+  <line x1="1180" y1="570" x2="1306" y2="570" class="flow" marker-end="url(#aBuilt)"/>
+  <text x="1255" y="544" class="lbl mid">vehicle</text>
+  <text x="1255" y="560" class="lbl mid">state</text>
+  <text x="1255" y="589" class="small mono mid">:8765</text>
+  <path d="M540,840 V872 H1255 V640 H1306" class="flow" marker-end="url(#aBuilt)"/>
+  <text x="770" y="894" class="lbl mid">avionics telemetry · UDP 8766</text>
+  <line x1="1425" y1="680" x2="1425" y2="724" class="flowp" marker-end="url(#aPlanned)"/>
+</svg>
