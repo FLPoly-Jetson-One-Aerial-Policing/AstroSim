@@ -1,9 +1,7 @@
 **/build/
 **/*.mp4
 **/*.tmp
-**/*.txt
 /astrosim
-!**/CMakeLists.txt
 
 # Godot display project
 display/godot/.godot/
