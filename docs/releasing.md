@@ -130,11 +130,12 @@ The **changes** job (`tools/ci/changes.sh`) compares a pull request with the bas
 |-|-|-|
 | Always | `meta`, `changes`, `lint`, `stateapi-codegen` | anything |
 | Display bridge | `display-build`, `display-live`, `display-windows-build`, `display-package` | `display/`, `shared/`, `stateapi-container/`, `tools/ci/` or `.github/workflows/` |
-| Core | `orchestrator`, `orchestrator-windows`, `images`, `smoke`, `smoke-docker`, `package` | anything outside `display/` and `docs/` |
+| Core | `orchestrator`, `orchestrator-windows`, `images-build`, `smoke`, `smoke-docker`, `package` | anything outside `display/` and `docs/` |
 
 A job skipped this way passes as a required check. If the script cannot tell what changed, it runs everything. The required
-checks `display` and `display-windows` are gate jobs: each passes when all its matrix legs (one per Godot template) passed, or
-when they were skipped because nothing they build from changed.
+checks `display`, `display-windows`, `images (engine)`, `images (fc)` and `images (state)` are gate jobs: each passes when all
+the matrix legs it watches (one per Godot template, or one per image) passed, or when they were skipped because nothing they build
+from changed. A matrix job needs a gate to be a required check, because GitHub never reports the names of its legs when it is skipped.
 
 The display jobs cache their CMake build tree, because compiling godot-cpp takes about 15 minutes on a runner. The cache key
 is the preset, the toolchain (runner image, CMake, compiler) and the files that pin godot-cpp and its flags

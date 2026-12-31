@@ -475,8 +475,8 @@ jobs:
 
   # Builds each image. The C++ unit tests (under ASan and UBSan) run inside the Dockerfile's
   # build stage, so a failing test fails this job, exactly as it does locally. The built
-  # image is saved for the smoke jobs. The check names are "images (engine)", "images (fc)" and "images (state)".
-  images:
+  # image is saved for the smoke jobs.
+  images-build:
     needs: [meta, changes]
     if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
@@ -558,9 +558,33 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The required checks "images (engine)", "images (fc)" and "images (state)". A skipped matrix job is
+  # reported once, as "images-build", and never under its legs' names, so without this gate a pull
+  # request that skips the builds would wait for those three checks forever. Every leg here looks at
+  # the result of all the builds.
+  images:
+    needs: [changes, images-build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [engine, fc, state]
+    steps:
+      - name: Check the image builds
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.core }}
+          LEGS: ${{ needs.images-build.result }}
+        run: |
+          echo "changes: $CHANGES, images needed: $NEEDED, legs: $LEGS"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$NEEDED" = true ]; then [ "$LEGS" = success ]; else [ "$LEGS" = skipped ]; fi
+
   # Runs the real orchestrator against the real images with podman, the path developers use.
   smoke:
-    needs: [meta, orchestrator, images]
+    needs: [meta, orchestrator, images-build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -599,7 +623,7 @@ jobs:
   # before, so this is informational for now: it may fail without failing the run, and it is
   # not a requirement for packaging. Make it required (and add it to "package") once it is green.
   smoke-docker:
-    needs: [meta, orchestrator, images]
+    needs: [meta, orchestrator, images-build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
@@ -632,7 +656,7 @@ jobs:
   # The downloadable archives, once every gate that applies to pull requests has passed
   # (smoke-docker is deliberately not one of them yet).
   package:
-    needs: [meta, lint, stateapi-codegen, orchestrator, orchestrator-windows, images, smoke]
+    needs: [meta, lint, stateapi-codegen, orchestrator, orchestrator-windows, images-build, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -694,7 +718,7 @@ jobs:
   # (anonymous pulls are refused), which is the check working; see docs/releasing.md.
   smoke-pull:
     if: github.event_name == 'push'
-    needs: [meta, images]
+    needs: [meta, images-build]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
