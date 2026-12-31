@@ -3,26 +3,34 @@ extends SceneTree
 ##   godot --headless --path display/godot --script res://tests/smoke.gd
 ## Exits 0 on success, 1 on the first failure.
 
+# Each check returns as soon as it fails, so that the first failure is the one reported.
+# gdlint: disable=max-returns
+
 var _failed := false
+
 
 func _fail(msg: String) -> void:
 	printerr("SMOKE FAIL: ", msg)
 	_failed = true
 	quit(1)
 
+
 func _check(cond: bool, msg: String) -> bool:
 	if not cond:
 		_fail(msg)
 	return cond
 
+
 func _read(name: String) -> PackedByteArray:
 	var dir := ProjectSettings.globalize_path("res://") + "../../shared/proto/testdata/"
 	return FileAccess.get_file_as_bytes(dir + name)
+
 
 ## Kill a process we started. A failed create_process returns -1, and kill(-1) would signal every process we own.
 func _kill(pid: int) -> void:
 	if pid > 0:
 		OS.kill(pid)
+
 
 func _wait_for(cond: Callable, timeout_ms: int) -> bool:
 	var deadline := Time.get_ticks_msec() + timeout_ms
@@ -30,13 +38,24 @@ func _wait_for(cond: Callable, timeout_ms: int) -> bool:
 		await process_frame
 	return cond.call()
 
+
 func _initialize() -> void:
 	_run()
 
+
 func _run() -> void:
 	# 1. Classes registered.
-	for c in ["AstroSimState", "AstroSimFcTelemetry", "AstroSimEngineLink", "AstroSimFcLink", "AstroSimAircraft",
-			"AstroSimStateLink", "AstroSimSettings", "AstroSimMapSettings", "AstroSimWeather"]:
+	for c in [
+		"AstroSimState",
+		"AstroSimFcTelemetry",
+		"AstroSimEngineLink",
+		"AstroSimFcLink",
+		"AstroSimAircraft",
+		"AstroSimStateLink",
+		"AstroSimSettings",
+		"AstroSimMapSettings",
+		"AstroSimWeather"
+	]:
 		if not _check(ClassDB.class_exists(c), "class missing: " + c):
 			return
 
@@ -157,6 +176,7 @@ func _run() -> void:
 	print("SMOKE OK")
 	quit(0)
 
+
 ## Settings classes and local request validation. Needs no server.
 func _check_state_classes() -> bool:
 	var weather := AstroSimWeather.new()
@@ -212,6 +232,7 @@ func _check_state_classes() -> bool:
 	link.free()
 	return true
 
+
 ## Answer GET requests on `server` with the given JSON body. `peers` keeps the open connections between calls.
 func _serve_json(server: TCPServer, peers: Array, body: String) -> void:
 	while server.is_connection_available():
@@ -223,16 +244,22 @@ func _serve_json(server: TCPServer, peers: Array, body: String) -> void:
 		elif peer.get_available_bytes() > 0:
 			peer.get_data(peer.get_available_bytes())
 			var payload := body.to_utf8_buffer()
-			var head := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % payload.size()
+			var head := (
+				"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+				% payload.size()
+			)
 			peer.put_data(head.to_utf8_buffer() + payload)
 			peer.disconnect_from_host()
 			peers.erase(peer)
+
 
 ## A server on another protocol major: the link reports connection_changed(false) even though it never connected,
 ## keeps the reason in last_error, and does not retry.
 func _check_state_version_problem() -> bool:
 	var server := TCPServer.new()
-	if not _check(server.listen(0, "127.0.0.1") == OK and server.get_local_port() > 0, "cannot listen for the version check"):
+	if not _check(
+		server.listen(0, "127.0.0.1") == OK and server.get_local_port() > 0, "cannot listen for the version check"
+	):
 		return false
 	var peers: Array = []
 	var link := AstroSimStateLink.new()
@@ -244,9 +271,12 @@ func _check_state_version_problem() -> bool:
 	root.add_child(link)
 	link.start()
 	var body := '{"ok":true,"protocol":"99.0","schemaHash":"x","epoch":"e","revision":0}'
-	var ok := await _wait_for(func():
-		_serve_json(server, peers, body)
-		return not connected.is_empty(), 5000)
+	var ok := await _wait_for(
+		func():
+			_serve_json(server, peers, body)
+			return not connected.is_empty(),
+		5000
+	)
 	for i in 30:
 		_serve_json(server, peers, body)
 		await process_frame
@@ -254,8 +284,11 @@ func _check_state_version_problem() -> bool:
 	var running := link.is_connected_to_state()
 	link.queue_free()
 	server.stop()
-	return _check(ok and connected == [false] and not running and "99.0" in error,
-		"version problem: connection_changed %s, error '%s'" % [connected, error])
+	return _check(
+		ok and connected == [false] and not running and "99.0" in error,
+		"version problem: connection_changed %s, error '%s'" % [connected, error]
+	)
+
 
 ## Live checks against a running astrosim-stateapi, given as ASTROSIM_STATEAPI_SMOKE=host:port.
 func _check_state_live() -> bool:
@@ -280,7 +313,10 @@ func _check_state_live() -> bool:
 	link.state_reloaded.connect(func(s): reloads.append(s))
 	root.add_child(link)
 	link.start()
-	if not _check(await _wait_for(func(): return connected == [true], 5000), "no connection_changed(true): %s, error: %s" % [connected, link.get_last_error()]):
+	if not _check(
+		await _wait_for(func(): return connected == [true], 5000),
+		"no connection_changed(true): %s, error: %s" % [connected, link.get_last_error()]
+	):
 		return false
 	if not _check(link.is_connected_to_state() and link.get_settings() is AstroSimSettings, "state link connected"):
 		return false
@@ -293,7 +329,10 @@ func _check_state_live() -> bool:
 	var id := link.request_map_set(map)
 	if not _check(id == 1, "first request id: %d" % id):
 		return false
-	if not _check(await _wait_for(func(): return not finished.is_empty() and not map_changes.is_empty(), 5000), "no request_finished/map_changed: %s %s" % [finished, map_changes]):
+	if not _check(
+		await _wait_for(func(): return not finished.is_empty() and not map_changes.is_empty(), 5000),
+		"no request_finished/map_changed: %s %s" % [finished, map_changes]
+	):
 		return false
 	if not _check(finished[0] == [1, true, ""], "request_finished: %s" % [finished[0]]):
 		return false
@@ -302,27 +341,39 @@ func _check_state_live() -> bool:
 	var source: String = map_changes[0][2]
 	if not _check(source.begins_with("godot:") and source.to_utf8_buffer().size() <= 64, "source: '%s'" % source):
 		return false
-	if not _check(link.get_settings().map.id == "smoke" and link.get_revision() == map_changes[0][1], "cached settings after change"):
+	if not _check(
+		link.get_settings().map.id == "smoke" and link.get_revision() == map_changes[0][1],
+		"cached settings after change"
+	):
 		return false
 	var stats := link.get_stats()
-	if not _check(stats["requests_sent"] == 1 and stats["requests_failed"] == 0 and stats["connected"], "stats: %s" % [stats]):
+	if not _check(
+		stats["requests_sent"] == 1 and stats["requests_failed"] == 0 and stats["connected"], "stats: %s" % [stats]
+	):
 		return false
 
 	# A very long node name must not push the source past 64 bytes.
 	link.name = "L".repeat(100)
 	map.id = "smoke-long"
 	var long_id := link.request_map_set(map)
-	if not _check(long_id == 2 and await _wait_for(func(): return map_changes.size() == 2, 5000), "second change did not arrive"):
+	if not _check(
+		long_id == 2 and await _wait_for(func(): return map_changes.size() == 2, 5000), "second change did not arrive"
+	):
 		return false
 	source = map_changes[1][2]
-	if not _check(source.begins_with("godot:/root/LLL") and source.to_utf8_buffer().size() == 64, "long source: '%s'" % source):
+	if not _check(
+		source.begins_with("godot:/root/LLL") and source.to_utf8_buffer().size() == 64, "long source: '%s'" % source
+	):
 		return false
 
 	# A node name with non-ASCII characters must not produce a source the server would refuse: each such byte
 	# becomes "_".
 	link.name = "caf\u00e9\u2603"
 	map.id = "smoke-unicode"
-	if not _check(link.request_map_set(map) == 3 and await _wait_for(func(): return map_changes.size() == 3, 5000), "non-ASCII node name: %s" % [link.get_last_error()]):
+	if not _check(
+		link.request_map_set(map) == 3 and await _wait_for(func(): return map_changes.size() == 3, 5000),
+		"non-ASCII node name: %s" % [link.get_last_error()]
+	):
 		return false
 	source = map_changes[2][2]
 	if not _check(source == "godot:/root/caf_____", "non-ASCII source: '%s'" % source):
@@ -331,11 +382,16 @@ func _check_state_live() -> bool:
 
 	# state.reload rebroadcasts the full state to every subscriber.
 	var reload_id := link.request_state_reload()
-	if not _check(await _wait_for(func(): return reloads.size() == 1, 5000), "no state_reloaded after request_state_reload"):
+	if not _check(
+		await _wait_for(func(): return reloads.size() == 1, 5000), "no state_reloaded after request_state_reload"
+	):
 		return false
 	if not _check(reloads[0] is AstroSimSettings and reloads[0].map.id == "smoke-unicode", "reloaded settings"):
 		return false
-	if not _check(await _wait_for(func(): return finished.size() == 4, 5000) and finished[3] == [reload_id, true, ""], "reload request_finished: %s" % [finished]):
+	if not _check(
+		await _wait_for(func(): return finished.size() == 4, 5000) and finished[3] == [reload_id, true, ""],
+		"reload request_finished: %s" % [finished]
+	):
 		return false
 
 	# A reconnect to changed settings is a resync: state_reloaded. A reconnect to unchanged ones is silent.
@@ -352,11 +408,17 @@ func _check_state_live() -> bool:
 		return false
 	var resynced := AstroSimMapSettings.new()
 	resynced.id = "resynced"
-	if not _check(other.request_map_set(resynced) == 1 and await _wait_for(func(): return other_finished == [true], 5000), "second link request failed"):
+	if not _check(
+		other.request_map_set(resynced) == 1 and await _wait_for(func(): return other_finished == [true], 5000),
+		"second link request failed"
+	):
 		return false
 	other.queue_free()
 	link.start()
-	if not _check(await _wait_for(func(): return reloads.size() == 2, 5000), "no state_reloaded after reconnecting to changed settings"):
+	if not _check(
+		await _wait_for(func(): return reloads.size() == 2, 5000),
+		"no state_reloaded after reconnecting to changed settings"
+	):
 		return false
 	if not _check(reloads[1].map.id == "resynced" and link.get_settings().map.id == "resynced", "resynced settings"):
 		return false
@@ -371,6 +433,7 @@ func _check_state_live() -> bool:
 
 	link.queue_free()
 	return await _check_state_restart(parts[0], int(parts[1]) + 1)
+
 
 ## A restarted state API has a new epoch; the link must report it as state_reloaded. Needs the server binary in
 ## ASTROSIM_STATEAPI_SMOKE_BIN; the test starts and kills its own server on `port`.
@@ -403,4 +466,6 @@ func _check_state_restart(host: String, port: int) -> bool:
 		ok = pid > 0 and await _wait_for(func(): return reloads.size() == 1 and connected == [true, false, true], 15000)
 	_kill(pid)
 	link.queue_free()
-	return _check(ok, "restart: connected %s, reloads %d, error: %s" % [connected, reloads.size(), link.get_last_error()])
+	return _check(
+		ok, "restart: connected %s, reloads %d, error: %s" % [connected, reloads.size(), link.get_last_error()]
+	)
