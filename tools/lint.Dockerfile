@@ -4,6 +4,7 @@
 #
 # Pins and where they come from:
 #   clang-format   PyPI wheel, the same version as the developers' clang-format.
+#   gdtoolkit      PyPI wheel (gdformat and gdlint); its 4.x releases follow Godot 4.
 #   hadolint       GitHub release binary, sha256 from the release asset digests.
 #   actionlint     GitHub release binary, sha256 from actionlint_<version>_checksums.txt.
 #   shellcheck,
@@ -14,6 +15,7 @@ ARG UBUNTU_TAG=26.04
 FROM docker.io/library/ubuntu:${UBUNTU_TAG}
 
 ARG CLANG_FORMAT_VERSION=22.1.8
+ARG GDTOOLKIT_VERSION=4.8.0
 ARG HADOLINT_VERSION=2.15.1
 ARG HADOLINT_SHA256_AMD64=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
 ARG HADOLINT_SHA256_ARM64=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d
@@ -30,6 +32,12 @@ RUN apt-get update \
 RUN python3 -m venv /opt/clang-format \
     && /opt/clang-format/bin/pip install --no-cache-dir "clang-format==${CLANG_FORMAT_VERSION}" \
     && ln -s /opt/clang-format/bin/clang-format /usr/local/bin/clang-format
+
+# gdtoolkit likewise, in its own environment so its dependencies cannot collide with clang-format's.
+RUN python3 -m venv /opt/gdtoolkit \
+    && /opt/gdtoolkit/bin/pip install --no-cache-dir "gdtoolkit==${GDTOOLKIT_VERSION}" \
+    && ln -s /opt/gdtoolkit/bin/gdformat /usr/local/bin/gdformat \
+    && ln -s /opt/gdtoolkit/bin/gdlint /usr/local/bin/gdlint
 
 # hadolint and actionlint are downloaded as release binaries and refused unless the sha256 matches.
 RUN arch="$(dpkg --print-architecture)" \

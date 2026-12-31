@@ -74,9 +74,19 @@ set_target_properties(astrosim_gd PROPERTIES
 if(POLICY CMP0177)
   cmake_policy(SET CMP0177 NEW)
 endif()
-set(ASTROSIM_ADDON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../godot/addons/astrosim/bin"
-  CACHE PATH "Where `cmake --install` puts the extension library")
-# No ARCHIVE destination: the Windows import library (.lib/.exp) and the PDB do not belong in the addon.
-install(TARGETS astrosim_gd
-  RUNTIME DESTINATION "${ASTROSIM_ADDON_DIR}"
-  LIBRARY DESTINATION "${ASTROSIM_ADDON_DIR}")
+# Every Godot project in the repository that uses the add-on. The variable is not named ASTROSIM_ADDON_DIR any more
+# because build trees, including the ones CI restores, still cache that one with the old path.
+set(_display_dir ${CMAKE_CURRENT_SOURCE_DIR}/..)
+set(ASTROSIM_ADDON_DIRS "${_display_dir}/godot-test/addons/astrosim;${_display_dir}/app/addons/astrosim"
+  CACHE STRING "Add-on folders that `cmake --install` fills")
+# The .gdextension files are committed in godot-test only; the other projects get copies.
+set(_addon_source_dir ${_display_dir}/godot-test/addons/astrosim)
+foreach(_addon_dir IN LISTS ASTROSIM_ADDON_DIRS)
+  # No ARCHIVE destination: the Windows import library (.lib/.exp) and the PDB do not belong in the addon.
+  install(TARGETS astrosim_gd
+    RUNTIME DESTINATION "${_addon_dir}/bin"
+    LIBRARY DESTINATION "${_addon_dir}/bin")
+  # On godot-test itself the source and destination are the same file, which CMake leaves alone.
+  install(FILES ${_addon_source_dir}/astrosim.gdextension ${_addon_source_dir}/astrosim.gdextension.uid
+    DESTINATION "${_addon_dir}")
+endforeach()

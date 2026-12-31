@@ -16,6 +16,7 @@ INPUT                  = README.md \
                          shared \
                          display/gdextension/src/core \
                          display/README.md \
+                         display/app/README.md \
                          gazebo-container \
                          fc-container
 FILE_PATTERNS          = *.hpp *.cpp *.md

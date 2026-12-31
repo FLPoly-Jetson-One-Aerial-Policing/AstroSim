@@ -88,8 +88,8 @@ jobs:
             echo "Display bridge: \`$NEEDS_DISPLAY\`. Orchestrator, images and smoke tests: \`$NEEDS_CORE\`. Changed files looked at: \`$FILES\`."
           } >>"$GITHUB_STEP_SUMMARY"
 
-  # clang-format, shellcheck, hadolint, actionlint and doxygen, in the same pinned container
-  # that developers run with tools/lint.sh.
+  # clang-format, gdformat, gdlint, shellcheck, hadolint, actionlint and doxygen, in the same pinned
+  # container that developers run with tools/lint.sh.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -227,9 +227,9 @@ jobs:
   # and UBSan, then loads the extension in a real headless Godot, which runs the smoke test
   # against the shared protocol test data. Runs on ubuntu-22.04 on purpose: its older glibc means
   # the shipped .so loads on more distros. CMake fetches godot-cpp, GoogleTest and the state API
-  # client's dependencies, so only Ninja needs installing. Godot is pinned by URL and SHA-512
-  # (from the release's SHA512-SUMS.txt) and verified before use. The required check is the
-  # "display" gate below, because a matrix job reports one check per leg.
+  # client's dependencies, so only Ninja needs installing. tools/ci/godot.sh pins Godot and
+  # verifies it before use. The required check is the "display" gate below, because a matrix job
+  # reports one check per leg.
   #
   # godot-cpp takes about 15 minutes to compile here, and nearly all of that is spent on it.
   # So the whole build tree is cached per preset. The key is the runner image, the toolchain
@@ -249,8 +249,6 @@ jobs:
         template: [debug, release]
     env:
       PRESET: linux-${{ matrix.template }}
-      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5-stable/Godot_v4.5-stable_linux.x86_64.zip
-      GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -291,11 +289,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Download Godot
         if: matrix.template == 'debug'
-        run: |
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
-          echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
-          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
-          chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
+        run: tools/ci/godot.sh 4.5 "$RUNNER_TEMP/godot"
       # The headless editor loads the debug template, so the smoke test runs on that leg.
       # The first import of a project with a GDExtension writes the cache and then crashes at
       # exit (a known Godot 4.5 issue), so it runs twice and only the second run has to pass.
@@ -303,15 +297,15 @@ jobs:
       - name: Smoke test in headless Godot
         if: matrix.template == 'debug'
         env:
-          GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
+          GODOT: ${{ runner.temp }}/godot/godot
         run: |
-          "$GODOT" --headless --path display/godot --import || true
-          "$GODOT" --headless --path display/godot --import
-          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+          "$GODOT" --headless --path display/godot-test --import || true
+          "$GODOT" --headless --path display/godot-test --import
+          "$GODOT" --headless --path display/godot-test --script res://tests/smoke.gd
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: display-addon-linux-${{ matrix.template }}
-          path: display/godot/addons/astrosim
+          path: display/godot-test/addons/astrosim
           retention-days: 7
           if-no-files-found: error
 
@@ -325,9 +319,6 @@ jobs:
     if: needs.changes.outputs.display == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5-stable/Godot_v4.5-stable_linux.x86_64.zip
-      GODOT_SHA512: b5bd5d8a4dd3f44de1d123361beabaafa4825dd05b5e20fd2bfa540f32594f81d82e7c4e86fae420f4faee77d9def573b570f8b156e9c84a4dc2d5123d09e852
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -340,13 +331,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: display-addon-linux-debug
-          path: display/godot/addons/astrosim
+          path: display/godot-test/addons/astrosim
       - name: Download Godot
-        run: |
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/godot.zip" "$GODOT_URL"
-          echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
-          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
-          chmod +x "$RUNNER_TEMP/godot/Godot_v4.5-stable_linux.x86_64"
+        run: tools/ci/godot.sh 4.5 "$RUNNER_TEMP/godot"
       # The smoke test talks to a real state API server, built here on the host (the generated code
       # needs Python 3.12 from the step above). Its tests already run in the images job.
       - name: Build the state API server
@@ -359,7 +346,7 @@ jobs:
       # The server runs in the background and is killed when the step ends, whatever its result.
       - name: Smoke test in headless Godot
         env:
-          GODOT: ${{ runner.temp }}/godot/Godot_v4.5-stable_linux.x86_64
+          GODOT: ${{ runner.temp }}/godot/godot
           ASTROSIM_STATEAPI_BIND: 127.0.0.1
           ASTROSIM_STATEAPI_PORT: "8767"
           ASTROSIM_STATEAPI_SMOKE: 127.0.0.1:8767
@@ -368,12 +355,13 @@ jobs:
           "$ASTROSIM_STATEAPI_SMOKE_BIN" &
           server=$!
           trap 'kill "$server"' EXIT
-          "$GODOT" --headless --path display/godot --import || true
-          "$GODOT" --headless --path display/godot --import
-          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+          "$GODOT" --headless --path display/godot-test --import || true
+          "$GODOT" --headless --path display/godot-test --import
+          "$GODOT" --headless --path display/godot-test --script res://tests/smoke.gd
 
   # The display bridge on Windows, one leg per template: the extension must build with MSVC and
-  # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
+  # install. This job only checks the build (the smoke test runs on Linux). The release library is
+  # loaded later by display-app-windows; nothing loads the debug one on Windows.
   # The build tree is cached as in display-build. The toolchain fingerprint is the Visual Studio
   # version and its installed MSVC toolsets, since CMake picks the installed Visual Studio.
   # The required check is the "display-windows" gate below.
@@ -432,7 +420,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: display-addon-windows-${{ matrix.template }}
-          path: display/godot/addons/astrosim
+          path: display/godot-test/addons/astrosim
           retention-days: 7
           if-no-files-found: error
 
@@ -712,6 +700,119 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
           if-no-files-found: error
 
+  # The display app (display/app), built from the add-on libraries that the two build jobs made:
+  # import, GUT tests, export for Linux and Windows, and the exported Linux app's self-check.
+  # Godot can exit 0 after a script error, so every Godot command goes through
+  # tools/ci/godot-run.sh. These app jobs need no gate job: none is a matrix, so each is reported
+  # under its own name even when it is skipped. When a build leg fails they are skipped, and the
+  # "display" or "display-windows" gate fails.
+  display-app:
+    needs: [meta, changes, display-build, display-windows-build]
+    if: needs.changes.outputs.display == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GODOT_VERSION: "4.7.2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: display-addon-*
+          path: display/app/addons/astrosim
+          merge-multiple: true
+      - name: Download Godot
+        run: tools/ci/godot.sh "$GODOT_VERSION" "$RUNNER_TEMP/godot"
+      # The export templates are a large download, so they are cached. godot.sh holds their pinned
+      # hash, so a changed pin changes the key.
+      - name: Restore the export templates
+        id: templates
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          key: godot-templates-${{ env.GODOT_VERSION }}-${{ hashFiles('tools/ci/godot.sh') }}
+      - name: Download the export templates
+        if: steps.templates.outputs.cache-hit != 'true'
+        run: tools/ci/godot.sh "$GODOT_VERSION" "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable" --templates
+      - name: Save the export templates
+        if: steps.templates.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          key: ${{ steps.templates.outputs.cache-primary-key }}
+      - name: Import
+        env:
+          GODOT: ${{ runner.temp }}/godot/godot
+        run: tools/ci/godot-run.sh "$GODOT" --headless --path display/app --import
+      - name: GUT tests
+        env:
+          GODOT: ${{ runner.temp }}/godot/godot
+        run: tools/ci/godot-run.sh "$GODOT" --headless --xr-mode off --path display/app -s res://addons/gut/gut_cmdln.gd
+      # Godot reads a relative export path from the project folder, so the paths are absolute.
+      - name: Export
+        env:
+          GODOT: ${{ runner.temp }}/godot/godot
+        run: |
+          out="$GITHUB_WORKSPACE/build/display-app"
+          mkdir -p "$out/linux" "$out/windows"
+          tools/ci/godot-run.sh "$GODOT" --headless --path display/app --export-release Linux "$out/linux/astrosim-display.x86_64"
+          tools/ci/godot-run.sh "$GODOT" --headless --path display/app --export-release Windows "$out/windows/astrosim-display.exe"
+      # An app whose self-check script does not compile never quits, hence the step's own time limit.
+      - name: Self-check the Linux app
+        timeout-minutes: 3
+        working-directory: build/display-app/linux
+        run: ../../../tools/ci/godot-run.sh --expect "SELF-CHECK OK" ./astrosim-display.x86_64 --headless --xr-mode off -- --self-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-app-export
+          path: build/display-app
+          retention-days: 7
+          if-no-files-found: error
+
+  # The exported Windows app must start on Windows: the Linux job can export it but not run it.
+  # The console wrapper is what passes the app's output and exit status back.
+  display-app-windows:
+    needs: [changes, display-app]
+    if: needs.changes.outputs.display == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: display-app-export
+          path: build/display-app
+      - name: Self-check the Windows app
+        timeout-minutes: 3
+        working-directory: build/display-app/windows
+        run: ../../../tools/ci/godot-run.sh --expect "SELF-CHECK OK" ./astrosim-display.console.exe --headless --xr-mode off -- --self-check
+
+  # The display app archives, once the app passed on both platforms and the add-on passed its live
+  # checks. package.sh sets the file modes itself, so it does not matter that artifacts drop the
+  # executable bit.
+  display-app-package:
+    needs: [meta, display-app, display-app-windows, display-live]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: display-app-export
+          path: build/display-app
+      - name: Package
+        env:
+          LABEL: ${{ needs.meta.outputs.archive_label }}
+        run: display/tools/package.sh "$LABEL" build/display-app dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-app
+          path: dist
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+          if-no-files-found: error
+
   # The end-user path: a release-flavoured binary on a machine with no images and no login
   # downloads them from GHCR by itself. It runs against the images just pushed as
   # sha-<sha7>, before anything is promoted. It fails if a package is not public
@@ -760,7 +861,7 @@ jobs:
   #   tag   ->  X.Y.Z, and for a stable release also X.Y and latest
   promote:
     if: github.event_name == 'push' && needs.meta.outputs.promote_tags != ''
-    needs: [meta, package, smoke-pull]
+    needs: [meta, package, display-app-package, smoke-pull]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -793,7 +894,7 @@ jobs:
   # to this commit and the assets are replaced. Asset names are stable (astrosim-nightly-*).
   nightly:
     if: github.event_name == 'push' && needs.meta.outputs.kind == 'nightly'
-    needs: [meta, package, promote]
+    needs: [meta, package, display-app-package, promote]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -811,6 +912,15 @@ jobs:
         with:
           name: archives
           path: dist
+      # By exact name: a "display-app*" pattern would also match display-app-export.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: display-app
+          path: dist
+      # The checksums from "package" cover only its own archives.
+      - name: Checksum every archive
+        working-directory: dist
+        run: sha256sum -- *.tar.gz *.zip >SHA256SUMS
       - name: Publish the nightly prerelease
         env:
           VERSION: ${{ needs.meta.outputs.version }}
@@ -829,7 +939,7 @@ jobs:
   # exists (for example one created by hand in the GitHub UI) just gets the assets uploaded.
   release:
     if: github.event_name == 'push' && needs.meta.outputs.kind == 'release'
-    needs: [meta, package, promote]
+    needs: [meta, package, display-app-package, promote]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -842,6 +952,15 @@ jobs:
         with:
           name: archives
           path: dist
+      # By exact name: a "display-app*" pattern would also match display-app-export.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: display-app
+          path: dist
+      # The checksums from "package" cover only its own archives.
+      - name: Checksum every archive
+        working-directory: dist
+        run: sha256sum -- *.tar.gz *.zip >SHA256SUMS
       - name: Publish the release
         env:
           TAG: ${{ github.ref_name }}

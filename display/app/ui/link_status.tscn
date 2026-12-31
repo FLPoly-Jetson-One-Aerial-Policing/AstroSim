@@ -1,0 +1,12 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/link_status.gd" id="1"]
+
+[node name="LinkStatus" type="CanvasLayer"]
+script = ExtResource("1")
+
+[node name="Label" type="Label" parent="."]
+offset_left = 12.0
+offset_top = 12.0
+offset_right = 400.0
+offset_bottom = 40.0

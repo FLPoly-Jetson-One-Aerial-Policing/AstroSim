@@ -317,7 +317,7 @@ Should be extended, so the new kind is covered by name:
 
 - `shared/stateapi/tests/test_generated.cpp`: add `request.time_of_day.set.json` to the list in `EveryGoldenRequestDecodesAndReencodes`, and a test that the defaults validate and that an hour of 24.5 and NaN are rejected (compare `ValidateRejectsOutOfRangeWind`).
 - `orchestrator/internal/stateapi/kinds_test.go`: the golden requests are picked up by a glob; add `OnTimeOfDaySet` to `TestDispatch`, and an out-of-range case to the error tests.
-- `display/godot/tests/smoke.gd`: a round-trip of `AstroSimTimeOfDay.hour`, and that `request_time_of_day_set` of an hour of 25 returns -1.
+- `display/godot-test/tests/smoke.gd`: a round-trip of `AstroSimTimeOfDay.hour`, and that `request_time_of_day_set` of an hour of 25 returns -1.
 - A test for the effect itself, where the effect is implemented (an engine test that a `TimeOfDaySet` changes the sun; an orchestrator test with a fake handler).
 
 When writing a test that needs a protocol version, take it from the generated `kProtocol`, `kProtocolMajor` and `kProtocolMinor` (C++) or `Protocol`, `ProtocolMajor` and `ProtocolMinor` (Go), and build a "different major" as the major plus one, so that a bump never breaks it.
