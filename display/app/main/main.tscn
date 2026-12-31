@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main/main.gd" id="1"]
+[ext_resource type="Script" path="res://main/self_check.gd" id="2"]
+[ext_resource type="PackedScene" path="res://world/world.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://aircraft/aircraft.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://view/xr_rig.tscn" id="5"]
+[ext_resource type="Script" path="res://view/chase_camera.gd" id="6"]
+[ext_resource type="PackedScene" path="res://ui/link_status.tscn" id="7"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1")
+
+[node name="AstroSimEngineLink" type="AstroSimEngineLink" parent="."]
+
+[node name="World" parent="." instance=ExtResource("3")]
+
+[node name="Aircraft" parent="." instance=ExtResource("4")]
+link = NodePath("../AstroSimEngineLink")
+
+[node name="XrRig" parent="Aircraft/PilotEye" instance=ExtResource("5")]
+
+[node name="ChaseCamera" type="Camera3D" parent="." node_paths=PackedStringArray("target")]
+far = 20000.0
+script = ExtResource("6")
+target = NodePath("../Aircraft")
+
+[node name="LinkStatus" parent="." instance=ExtResource("7")]
+
+[node name="SelfCheck" type="Node" parent="."]
+script = ExtResource("2")
+
+[editable path="Aircraft"]
