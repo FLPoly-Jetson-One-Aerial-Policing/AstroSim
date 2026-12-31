@@ -5,8 +5,8 @@ This page is for maintainers and contributors. Users only need to download an ar
 [Starting the simulator](../README.md#starting-the-simulator).
 
 Everything is built by one GitHub Actions workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It lints, builds
-and tests the orchestrator (on Linux and Windows), every image and the Godot display bridge, runs the end-to-end smoke test,
-and packages the archives. A release, and every push to `main`, runs the whole pipeline. A pull request runs only the parts
+and tests the orchestrator (on Linux and Windows), every image, the Godot display bridge and the display app, runs the
+end-to-end smoke test, and packages the archives. A release, and every push to `main`, runs the whole pipeline. A pull request runs only the parts
 whose inputs it changes (see [What a pull request runs](#what-a-pull-request-runs)).
 
 ## What a build produces
@@ -23,10 +23,18 @@ The rules live in [`tools/ci/version.sh`](../tools/ci/version.sh), which you can
 to see what a tag or push would produce. A tag that starts with `v` but is not SemVer (`vbad`, `v1.2`, `v1.2.3+meta`) is
 rejected, so a typo cannot publish anything.
 
-An archive is named `astrosim-<label>-linux-amd64.tar.gz` or `astrosim-<label>-windows-amd64.zip`, and a `SHA256SUMS` file is
-published with them (`sha256sum -c SHA256SUMS`). Each archive holds one folder, `astrosim-<label>/`, with the program,
-`README.md` and `LICENSE`. They are packed by [`tools/package.sh`](../tools/package.sh), reproducibly: the same binaries give
-the same bytes.
+There are two sets of archives, each for `linux-amd64` (`.tar.gz`) and `windows-amd64` (`.zip`):
+
+| Archive | Its one folder | What is in it | Packed by |
+|-|-|-|-|
+| `astrosim-<label>-...` | `astrosim-<label>/` | the `astrosim` program, `README.md`, `LICENSE` | [`tools/package.sh`](../tools/package.sh) |
+| `astrosim-display-<label>-...` | `astrosim-display-<label>/` | the [display app](../display/app/README.md) with its add-on library, `README.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md` | [`display/tools/package.sh`](../display/tools/package.sh) |
+
+Both scripts pack reproducibly: packing the same files twice gives the same bytes. The nightly prerelease and releases carry
+all four archives and one `SHA256SUMS` file that covers them (`sha256sum -c --ignore-missing SHA256SUMS` checks the ones you
+downloaded). Pull requests and manual runs keep them as workflow artifacts instead: `archives` (the `astrosim` program, with
+its own `SHA256SUMS`) and `display-app`. The Godot add-on on its own is the `display-addon` artifact; it is not on the
+Releases page.
 
 ### The images
 
@@ -83,7 +91,8 @@ If somebody creates the release by hand in the GitHub web page first, the workfl
 ## The nightly prerelease
 
 Every push to `main` that passes all checks refreshes one **prerelease** called `nightly`. The `nightly` tag moves to that
-commit and the archives are replaced, under stable names (`astrosim-nightly-linux-amd64.tar.gz`, and so on). Its notes say
+commit and the archives are replaced, under stable names (`astrosim-nightly-linux-amd64.tar.gz`,
+`astrosim-display-nightly-linux-amd64.tar.gz`, and so on). Its notes say
 which commit it was built from. It is for trying the latest work, is not a supported release, and is never marked as the
 latest release. A nightly `astrosim` downloads the `sha-<sha7>` images of its own commit.
 
@@ -129,18 +138,31 @@ The **changes** job (`tools/ci/changes.sh`) compares a pull request with the bas
 | Part | Jobs | Runs when the pull request changes |
 |-|-|-|
 | Always | `meta`, `changes`, `lint`, `stateapi-codegen` | anything |
-| Display bridge | `display-build`, `display-live`, `display-windows-build`, `display-package` | `display/`, `shared/`, `stateapi-container/`, `tools/ci/` or `.github/workflows/` |
+| Display | `display-build`, `display-live`, `display-windows-build`, `display-package`, `display-app`, `display-app-windows`, `display-app-package` | `display/`, `shared/`, `stateapi-container/`, `tools/ci/` or `.github/workflows/` |
 | Core | `orchestrator`, `orchestrator-windows`, `images-build`, `smoke`, `smoke-docker`, `package` | anything outside `display/` and `docs/` |
 
 A job skipped this way passes as a required check. If the script cannot tell what changed, it runs everything. The required
 checks `display`, `display-windows`, `images (engine)`, `images (fc)` and `images (state)` are gate jobs: each passes when all
 the matrix legs it watches (one per Godot template, or one per image) passed, or when they were skipped because nothing they build
 from changed. A matrix job needs a gate to be a required check, because GitHub never reports the names of its legs when it is skipped.
+`display-live`, `display-app` and `display-app-windows` are required checks too. They need no gate, because none is a matrix.
+The full list is in the [rulesets' README](../.github/rulesets/README.md).
+
+The display jobs run in this order:
+
+- `display-build` and `display-windows-build` build the add-on, once for debug and once for release.
+- `display-live` tests the add-on against a real state API, and `display-package` zips it.
+- `display-app` puts the add-on into `display/app`, runs the app's tests with Godot 4.7.2, exports it for Linux and Windows,
+  and checks that the exported Linux app starts. `display-app-windows` checks the same for the Windows app.
+- `display-app-package` packs the display archives.
+
+Nothing is promoted or published unless `display-app-package` passed, so a broken display blocks a release.
 
 The display jobs cache their CMake build tree, because compiling godot-cpp takes about 15 minutes on a runner. The cache key
 is the preset, the toolchain (runner image, CMake, compiler) and the files that pin godot-cpp and its flags
 (`display/gdextension/cmake/extension.cmake`, `CMakePresets.json`). A restored tree rebuilds only what changed. To force a
-clean build, delete the `display-*` entries under **Actions > Caches**.
+clean build, delete the `display-*` entries under **Actions > Caches**. The `display-app` job also caches Godot's export
+templates, keyed on the version and `tools/ci/godot.sh`.
 
 ## Checking the workflow locally
 
@@ -153,4 +175,8 @@ You cannot run the whole workflow outside GitHub, but its parts run on a develop
   `GITHUB_EVENT_NAME=pull_request tools/ci/changes.sh`, then `git switch -` to go back.
 - `tools/ci/version.sh` and `tools/package.sh` are plain bash scripts. Try them with `GITHUB_EVENT_NAME=push
   GITHUB_REF=refs/tags/v0.1.0 GITHUB_SHA=$(git rev-parse HEAD) tools/ci/version.sh`.
+- `tools/ci/godot.sh <version> <dest-dir>` downloads and verifies the pinned Godot that CI uses (`4.5` or `4.7.2`), on
+  Linux. `tools/ci/godot-run.sh <command>` runs a Godot command and fails it on a script error. The display app's
+  [test and export commands](../display/app/README.md#running-the-tests) are the ones CI runs, and
+  `display/tools/package.sh <label> <export-dir> <out-dir>` packs the exports.
 - `orchestrator/scripts/smoke.sh` is the end-to-end test; see [orchestrator/README.md](../orchestrator/README.md).

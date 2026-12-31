@@ -360,7 +360,8 @@ jobs:
           "$GODOT" --headless --path display/godot-test --script res://tests/smoke.gd
 
   # The display bridge on Windows, one leg per template: the extension must build with MSVC and
-  # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
+  # install. This job only checks the build (the smoke test runs on Linux). The release library is
+  # loaded later by display-app-windows; nothing loads the debug one on Windows.
   # The build tree is cached as in display-build. The toolchain fingerprint is the Visual Studio
   # version and its installed MSVC toolsets, since CMake picks the installed Visual Studio.
   # The required check is the "display-windows" gate below.

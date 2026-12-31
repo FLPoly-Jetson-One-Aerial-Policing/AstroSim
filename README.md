@@ -4,14 +4,14 @@ AstroSim is a flight simulator for the **Jetson ONE**, a single-seat electric ai
 
 ## Project status
 
-**Early development.** The physics engine and a first flight computer work. The flight computer flies a scripted test flight on its own; real pilot controls and the visual display are still to be built, so there is nothing you can see or fly yourself yet.
+**Early development.** The physics engine and a first flight computer work. The flight computer flies a scripted test flight on its own, and a first, very simple display lets you watch it. Real pilot controls and a realistic display (cockpit, aircraft model, scenery) are still to be built, so you cannot fly the aircraft yourself yet.
 
 | Part | What it does | Status |
 |-|-|-|
 | Physics engine | Works out where the aircraft goes, given how hard each motor is pushing | **Working** (with a placeholder aircraft model) |
 | Flight computer | Turns the pilot's controls into motor commands, as the real aircraft's onboard computer does | **Working, temporary inputs**: runs the open-source PX4 autopilot behind a generic flight computer interface, with two flight modes (GPS hold and no-GPS hold, both steered by tilt angle). The pilot's controls are a script and the sensors are computed from the engine's true state; both are stopgaps |
 | Startup dashboard | Starts and stops the simulation from a web page and shows whether each part is running | **Working** |
-| Display | Shows the aircraft and the world, on a screen or in a VR headset | **In progress**: a Godot 4.5 add-on in `display/` that feeds the aircraft's position and flight data into a Godot project |
+| Display | Shows the aircraft and the world, on a screen or in a VR headset | **In progress**: a first app for Windows and Linux shows a placeholder aircraft over flat ground, in a window. It is made to work with a VR headset, but that has not been tried yet |
 | State API | Holds the simulation settings, such as the map and the weather, and passes changes on to the other parts. The display and, later, the trainer tools ask it for a change | **Working**: holds settings and passes changes on; nothing applies them yet |
 | Aircraft model | The simulated Jetson ONE: size, weight, motor positions | Generated from an aircraft data file (best-guess values; to be replaced with manufacturer data) |
 
@@ -56,9 +56,19 @@ You need Docker or Podman installed and running, and an internet connection the 
 
 More options and how it works: [orchestrator/README.md](orchestrator/README.md).
 
+## Watching the flight with the display
+
+The display is a separate program. Run it on the same computer as the simulator.
+
+1. Start the simulator as above and press **Start**.
+2. From the same entry on the [Releases page](https://github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/releases), download the display archive (`astrosim-display-<version>-windows-amd64.zip` or `astrosim-display-<version>-linux-amd64.tar.gz`) and unpack it.
+3. Run `astrosim-display.exe` on Windows, or `./astrosim-display.x86_64` on Linux.
+
+A window opens and says **Connected** once data arrives. The aircraft climbs to about 10 metres, holds, and lands. If it is already on the ground, or to watch again, press **Stop** and then **Start** on the simulator's page. More, including VR headsets and troubleshooting: [display/app/README.md](display/app/README.md).
+
 ## What you need
 
-- **To run it:** [Docker](https://www.docker.com/products/docker-desktop/) or [Podman](https://podman.io/), running, on Windows or Linux, plus the `astrosim` program from the [Releases page](https://github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/releases). The simulator images download themselves the first time you run it. Nothing else. (Releases are published for Windows and Linux on 64-bit Intel/AMD processors. On other systems, a developer builds the program and the images; see the links below.)
+- **To run it:** [Docker](https://www.docker.com/products/docker-desktop/) or [Podman](https://podman.io/), running, on Windows or Linux, plus the `astrosim` program from the [Releases page](https://github.com/FLPoly-Jetson-One-Aerial-Policing/AstroSim/releases). The simulator images download themselves the first time you run it. Nothing else. To watch the aircraft, also get the display app from the same page. (Releases are published for Windows and Linux on 64-bit Intel/AMD processors. On other systems, a developer builds the program and the images; see the links below.)
 - **To build it:** a Linux machine (or an automated build pipeline) with Docker. Developers, see the links below.
 
 ## Running the containers by hand (developers)
@@ -113,12 +123,23 @@ docker exec fc astrosim-fc-probe --telemetry
 
 (Use `podman exec` if you started the containers with Podman; the commands are otherwise the same.) The flight data is marked as using synthesized sensors and a spoofed pilot. Press `Ctrl+C` to stop the probes.
 
+## Working on the display (developers)
+
+The display app is the Godot project in `display/app`.
+
+- **Open `display/app`** (import `display/app/project.godot`) with **Godot 4.7.2**. Install the AstroSim add-on first, or the main scene will not load.
+- **Do not open the AstroSim root folder.** It is not a Godot project, and creating one there would make Godot import the whole repository.
+- `display/godot-test` is a separate project, only for work on the add-on. Open it with **Godot 4.5**, because a newer editor may rewrite its project files.
+
+Getting the add-on, running the tests and exporting: [display/app/README.md](display/app/README.md#for-developers).
+
 ## Documentation
 
 | If you want to... | Read |
 |-|-|
 | Run, configure or build the startup dashboard (orchestrator) | [orchestrator/README.md](orchestrator/README.md) |
 | Build, configure or run the engine | [gazebo-container/README.md](gazebo-container/README.md) |
+| Run or work on the display app | [display/app/README.md](display/app/README.md) |
 | Add the AstroSim bridge to a Godot display project | [display/README.md](display/README.md) |
 | Write a flight computer or display that talks to the engine | [shared/proto/PROTOCOL.md](shared/proto/PROTOCOL.md) |
 | Build, configure or run the flight computer | [fc-container/README.md](fc-container/README.md) |

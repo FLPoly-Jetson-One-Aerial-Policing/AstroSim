@@ -4,9 +4,11 @@ An addon that connects a Godot 4.5 project to the AstroSim simulator. It gives y
 
 The addon also reads and changes the simulator's settings, such as the map and the weather, through the state API (the `AstroSimStateLink` node). It never controls the aircraft itself.
 
+To run or work on AstroSim's own display app, which uses this addon, see [app/README.md](app/README.md).
+
 ## Install
 
-1. Download the `astrosim-godot-addon` zip. For now it is an artifact of the `display-package` job in the CI pipeline; releases will carry it later.
+1. Download the `astrosim-godot-addon` zip. For now it is an artifact of the `display-package` job in the CI pipeline; releases will carry it later. (The display app's archives already include the library they need.)
 2. Unzip it into your Godot project, so that you have `res://addons/astrosim/astrosim.gdextension` and a `bin/` folder next to it.
 3. Restart the Godot editor.
 
@@ -276,11 +278,14 @@ If the game runs but the aircraft does not move:
 
 - `gdextension/src/core` holds the Godot-free logic and its GoogleTest tests.
 - `gdextension/src/bindings` holds the godot-cpp wrappers that expose it to Godot.
-- `godot-test/` holds the addon files, a demo project and a headless smoke test.
-- `cmake --install` puts the extension library into `godot-test/` and `app/`, and copies the `.gdextension` files from `godot-test/` into `app/`.
+- There are two Godot projects. `godot-test/` is for the addon itself: it holds the addon files, a demo and a headless smoke test, and stays on Godot 4.5, the oldest version the addon supports. `app/` is the display, on Godot 4.7.2 ([app/README.md](app/README.md)). Open one of these folders in the editor, never the repository root.
+- `cmake --install` fills `addons/astrosim/` in both projects: it puts the extension library in their `bin/` folders, and copies the `.gdextension` files from `godot-test/` into `app/`, where the whole addon folder is git-ignored.
 - The settings classes and typed requests of `AstroSimStateLink` are generated at build time into the CMake build directory (`godot_gen`) by `shared/stateapi/codegen/generate.py`, so building the extension needs Python 3.11 or newer. Nothing generated is committed.
 - The smoke test has live checks that need a running `astrosim-stateapi` (build `stateapi-container`). Start it, then set `ASTROSIM_STATEAPI_SMOKE=127.0.0.1:8767`, and optionally `ASTROSIM_STATEAPI_SMOKE_BIN=<path to astrosim-stateapi>` to also check that a restarted state API is reported as `state_reloaded`. Without the variables the live checks print `SKIP`. In CI the live checks run in the `display-live` job (ubuntu-24.04), against the debug extension that `display-build` built on ubuntu-22.04; `display-build` skips them, because the server needs C++20 `<format>`.
+- CI also builds the app with the addon: `display-app` runs its tests, exports it and runs the exported Linux app's self-check, which loads the Linux release library. `display-app-windows` does the same self-check on Windows, which loads the Windows release library. Nothing in CI loads the Windows debug library. See [releasing.md](../docs/releasing.md#what-a-pull-request-runs).
 
-Build with the CMake presets, for example `cmake --preset linux-debug`, then `cmake --build --preset linux-debug`, then `cmake --install display/gdextension/build/linux-debug`. The core tests have their own preset (`linux-test`). Preset names may change; run `cmake --list-presets` in `display/gdextension` for the current ones.
+Build with the CMake presets, from `display/gdextension`: for example `cmake --preset linux-debug`, then `cmake --build --preset linux-debug`, then `cmake --install build/linux-debug`. The core tests have their own preset (`linux-test`). Preset names may change; run `cmake --list-presets` there for the current ones.
+
+On Fedora the build fails at the link step with `cannot find -lstdc++` unless the `libstdc++-static` package is installed. Without it, for local use only, configure with `cmake --preset linux-debug -DGODOTCPP_USE_STATIC_CPP=OFF`.
 
 The conversion from the simulator's coordinates to Godot's is specified in [PROTOCOL.md](../shared/proto/PROTOCOL.md) section 5.2.
