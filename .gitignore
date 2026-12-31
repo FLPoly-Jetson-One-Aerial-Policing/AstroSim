@@ -4,8 +4,8 @@
 /astrosim
 
 # Godot display project
-display/godot/.godot/
-display/godot/addons/astrosim/bin/
+display/godot-test/.godot/
+display/godot-test/addons/astrosim/bin/
 
 # State API generator
 __pycache__/

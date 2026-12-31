@@ -74,7 +74,7 @@ set_target_properties(astrosim_gd PROPERTIES
 if(POLICY CMP0177)
   cmake_policy(SET CMP0177 NEW)
 endif()
-set(ASTROSIM_ADDON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../godot/addons/astrosim/bin"
+set(ASTROSIM_ADDON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../godot-test/addons/astrosim/bin"
   CACHE PATH "Where `cmake --install` puts the extension library")
 # No ARCHIVE destination: the Windows import library (.lib/.exp) and the PDB do not belong in the addon.
 install(TARGETS astrosim_gd

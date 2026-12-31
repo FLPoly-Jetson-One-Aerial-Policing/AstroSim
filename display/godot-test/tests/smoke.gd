@@ -1,6 +1,6 @@
 extends SceneTree
 ## Headless smoke test:
-##   godot --headless --path display/godot --script res://tests/smoke.gd
+##   godot --headless --path display/godot-test --script res://tests/smoke.gd
 ## Exits 0 on success, 1 on the first failure.
 
 # Each check returns as soon as it fails, so that the first failure is the one reported.

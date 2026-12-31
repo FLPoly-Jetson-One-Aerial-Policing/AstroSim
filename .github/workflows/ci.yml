@@ -299,13 +299,13 @@ jobs:
         env:
           GODOT: ${{ runner.temp }}/godot/godot
         run: |
-          "$GODOT" --headless --path display/godot --import || true
-          "$GODOT" --headless --path display/godot --import
-          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+          "$GODOT" --headless --path display/godot-test --import || true
+          "$GODOT" --headless --path display/godot-test --import
+          "$GODOT" --headless --path display/godot-test --script res://tests/smoke.gd
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: display-addon-linux-${{ matrix.template }}
-          path: display/godot/addons/astrosim
+          path: display/godot-test/addons/astrosim
           retention-days: 7
           if-no-files-found: error
 
@@ -331,7 +331,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: display-addon-linux-debug
-          path: display/godot/addons/astrosim
+          path: display/godot-test/addons/astrosim
       - name: Download Godot
         run: tools/ci/godot.sh 4.5 "$RUNNER_TEMP/godot"
       # The smoke test talks to a real state API server, built here on the host (the generated code
@@ -355,9 +355,9 @@ jobs:
           "$ASTROSIM_STATEAPI_SMOKE_BIN" &
           server=$!
           trap 'kill "$server"' EXIT
-          "$GODOT" --headless --path display/godot --import || true
-          "$GODOT" --headless --path display/godot --import
-          "$GODOT" --headless --path display/godot --script res://tests/smoke.gd
+          "$GODOT" --headless --path display/godot-test --import || true
+          "$GODOT" --headless --path display/godot-test --import
+          "$GODOT" --headless --path display/godot-test --script res://tests/smoke.gd
 
   # The display bridge on Windows, one leg per template: the extension must build with MSVC and
   # install. Nothing can load it here (the smoke test runs on Linux), so this is a build check.
@@ -419,7 +419,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: display-addon-windows-${{ matrix.template }}
-          path: display/godot/addons/astrosim
+          path: display/godot-test/addons/astrosim
           retention-days: 7
           if-no-files-found: error
 

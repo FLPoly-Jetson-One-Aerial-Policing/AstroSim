@@ -276,7 +276,7 @@ If the game runs but the aircraft does not move:
 
 - `gdextension/src/core` holds the Godot-free logic and its GoogleTest tests.
 - `gdextension/src/bindings` holds the godot-cpp wrappers that expose it to Godot.
-- `godot/` holds the addon files, a demo project and a headless smoke test.
+- `godot-test/` holds the addon files, a demo project and a headless smoke test.
 - The settings classes and typed requests of `AstroSimStateLink` are generated at build time into the CMake build directory (`godot_gen`) by `shared/stateapi/codegen/generate.py`, so building the extension needs Python 3.11 or newer. Nothing generated is committed.
 - The smoke test has live checks that need a running `astrosim-stateapi` (build `stateapi-container`). Start it, then set `ASTROSIM_STATEAPI_SMOKE=127.0.0.1:8767`, and optionally `ASTROSIM_STATEAPI_SMOKE_BIN=<path to astrosim-stateapi>` to also check that a restarted state API is reported as `state_reloaded`. Without the variables the live checks print `SKIP`. In CI the live checks run in the `display-live` job (ubuntu-24.04), against the debug extension that `display-build` built on ubuntu-22.04; `display-build` skips them, because the server needs C++20 `<format>`.
 

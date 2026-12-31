@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="AstroSim Display Demo"
+config/name="AstroSim Add-on Test"
 run/main_scene="res://demo/demo.tscn"
 config/features=PackedStringArray("4.5")
 
