@@ -2,12 +2,13 @@
 # Runs every static check on the repository inside a container with pinned tools (tools/lint.Dockerfile).
 #
 #   tools/lint.sh          run all checks; the repository is mounted read-only
-#   tools/lint.sh --fix    first reformat the C/C++ sources with clang-format, then run all checks
+#   tools/lint.sh --fix    first reformat the C/C++ and GDScript sources, then run all checks
 #
-# Checks: clang-format (all tracked C/C++ files), shellcheck (tracked *.sh), hadolint (tracked Dockerfiles),
-# actionlint (tracked .github/workflows files, when there are any) and doxygen (the repository Doxyfile, which
-# turns every warning into an error). Every check runs even when an earlier one fails. The exit status is
-# non-zero if any check failed. Only clang-format findings can be fixed automatically.
+# Checks: clang-format (all tracked C/C++ files), gdformat and gdlint (tracked *.gd outside addons/, which hold
+# third-party code), shellcheck (tracked *.sh), hadolint (tracked Dockerfiles), actionlint (tracked
+# .github/workflows files, when there are any) and doxygen (the repository Doxyfile, which turns every warning
+# into an error). Every check runs even when an earlier one fails. The exit status is non-zero if any check failed.
+# Only clang-format and gdformat findings can be fixed automatically.
 #
 # Set CONTAINER_RUNTIME=docker to use docker instead of podman.
 set -euo pipefail
@@ -16,12 +17,16 @@ set -euo pipefail
 # list of tracked files is mounted at $LINT_FILE_LIST.
 run_checks() {
     local fix="$1"
-    local -a cxx=() shell=() dockerfiles=() workflows=()
+    local -a cxx=() gdscript=() shell=() dockerfiles=() workflows=()
     local file
     while IFS= read -r file; do
         [ -f "$file" ] || continue
         case "$file" in
             *.c|*.cc|*.cpp|*.cxx|*.h|*.hh|*.hpp|*.hxx) cxx+=("$file") ;;
+        esac
+        case "$file" in
+            addons/*|*/addons/*) ;;
+            *.gd) gdscript+=("$file") ;;
         esac
         case "$file" in
             *.sh) shell+=("$file") ;;
@@ -72,9 +77,19 @@ run_checks() {
         echo "==> clang-format --fix"
         clang-format -i "${cxx[@]}"
     fi
+    # The line length matches max-line-length in gdlintrc.
+    local -a gdformat_cmd=(gdformat --line-length 120)
+    if [ "$fix" = 1 ] && [ "${#gdscript[@]}" -gt 0 ]; then
+        echo "==> gdformat --fix"
+        "${gdformat_cmd[@]}" "${gdscript[@]}"
+    fi
 
     if [ "${#cxx[@]}" -gt 0 ]; then
         check "clang-format (${#cxx[@]} files)" clang-format --dry-run -Werror "${cxx[@]}"
+    fi
+    if [ "${#gdscript[@]}" -gt 0 ]; then
+        check "gdformat (${#gdscript[@]} files)" "${gdformat_cmd[@]}" --check "${gdscript[@]}"
+        check "gdlint (${#gdscript[@]} files)" gdlint "${gdscript[@]}"
     fi
     if [ "${#shell[@]}" -gt 0 ]; then
         check "shellcheck (${#shell[@]} files)" shellcheck -x "${shell[@]}"
@@ -107,7 +122,7 @@ case "${1:-}" in
     --fix) fix=1 ;;
     "") ;;
     -h|--help)
-        sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *)

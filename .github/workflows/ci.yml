@@ -88,8 +88,8 @@ jobs:
             echo "Display bridge: \`$NEEDS_DISPLAY\`. Orchestrator, images and smoke tests: \`$NEEDS_CORE\`. Changed files looked at: \`$FILES\`."
           } >>"$GITHUB_STEP_SUMMARY"
 
-  # clang-format, shellcheck, hadolint, actionlint and doxygen, in the same pinned container
-  # that developers run with tools/lint.sh.
+  # clang-format, gdformat, gdlint, shellcheck, hadolint, actionlint and doxygen, in the same pinned
+  # container that developers run with tools/lint.sh.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
